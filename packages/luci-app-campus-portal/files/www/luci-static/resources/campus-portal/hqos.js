@@ -121,7 +121,7 @@ function mbps(kbps) {
 	return (Number(kbps) / 1000) + ' Mbps';
 }
 
-// qdma_txq 读后清零。每份响应只累加一次，缺失的队列保持未知。
+// qdma_txq 读后清零。每份响应只累加一次，区分 L1 异常丢包与 L2–L4 正常整形丢包。
 function counters(strip, rows) {
 	var totals = {};
 	var ids = [1, 2, 3, 4, 32, 33, 34, 35];
@@ -131,8 +131,8 @@ function counters(strip, rows) {
 	function ceiling(sch) {
 		return sch && Number(sch.en) === 1 && sch.max_kbps != null ? mbps(sch.max_kbps) : '—';
 	}
-	return function(runtime, fallback) {
-		var r = runtime || {}, byId = {}, drops = 0;
+	function render(runtime, fallback) {
+		var r = runtime || {}, byId = {}, l1Drops = 0, otherDrops = 0, otherPackets = 0;
 		UI.array(r.queues).forEach(function(q) {
 			var id = Number(q.qid);
 			if (ids.indexOf(id) < 0 || byId[id]) return;
@@ -140,17 +140,34 @@ function counters(strip, rows) {
 			var total = totals[id] || (totals[id] = { packets: 0, bytes: 0, drops: 0 });
 			Object.keys(total).forEach(function(k) { total[k] += Number(q[k]) || 0; });
 		});
-		Object.keys(totals).forEach(function(id) { drops += totals[id].drops; });
+		Object.keys(totals).forEach(function(key) {
+			var id = Number(key), t = totals[key];
+			if (id === 1 || id === 32) {
+				l1Drops += t.drops;
+			} else {
+				otherDrops += t.drops;
+				otherPackets += t.packets + t.drops;
+			}
+		});
 		var hook = r.hook_toggle;
 		var enabled = hook === 'enabled' || hook === true || hook === 1 ? true :
 			hook === 'disabled' || hook === false || hook === 0 ? false : fallback.enabled;
 		var count = Object.keys(byId).length;
+		var otherPct = otherPackets > 0 ? Math.round(otherDrops * 1000 / otherPackets) / 10 : 0;
+		var highRatio = otherDrops >= 200 && otherPct >= 15;
 		strip.replaceChildren(
-			state('HNAT', enabled), state('硬件 HQoS', runtime ? r.active : fallback.hqos_enabled),
+			state('HNAT', enabled), state('流控', runtime ? r.active : fallback.hqos_enabled),
 			UI.tag('整形上限 ↓' + ceiling(r.sch_down) + ' / ↑' + ceiling(r.sch_up), 'accent'),
-			UI.tag('L1–L4 本页累计丢包 ' + (count ? drops : '—'), drops ? 'warn' : 'muted')
+			UI.tag('L1 游戏/高优丢包 ' + (count ? l1Drops : '—'), l1Drops ? 'err' : 'ok'),
+			UI.tag('L2–L4 整形丢包 ' + (count ? otherDrops : '—'), highRatio ? 'warn' : 'muted')
 		);
-		if (drops) strip.appendChild(E('strong', { 'class': 'cp-drop-alert' }, '出现丢包，请按实测带宽校准总带宽和余量。'));
+		if (l1Drops) {
+			strip.appendChild(E('strong', { 'class': 'cp-field-error' }, '高优先级 L1 出现丢包，请检查总带宽是否偏低或提高 L1 保底。'));
+		} else if (highRatio) {
+			strip.appendChild(E('strong', { 'class': 'cp-drop-alert' }, 'L2–L4 整形丢包占比偏高（' + otherPct + '%），若非满载测速请核对总带宽设置。'));
+		} else if (otherDrops) {
+			strip.appendChild(E('span', { 'class': 'cp-muted' }, 'L2–L4 丢包属满载硬件整形限流（保护游戏与视频流畅）的正常现象。'));
+		}
 		if (count < ids.length) strip.appendChild(E('span', { 'class': 'cp-muted' },
 			count ? '部分队列不可用，统计仅含已读取队列。' : '队列统计不可用，请检查固件是否支持 status-json。'));
 		rows.replaceChildren();
@@ -159,10 +176,15 @@ function counters(strip, rows) {
 			var fields = ['q' + id, (i < 4 ? '上行 L' : '下行 L') + (i % 4 + 1)];
 			fields = fields.concat(q ? [q.sch, mbps(q.min_kbps), mbps(q.max_kbps), t.packets, t.bytes, t.drops] :
 				['—', '—', '—', '—', '—', '—']);
-			rows.appendChild(E('tr', { 'class': q && t.drops ? 'is-row-warn' : '' },
+			var warnRow = q && ((id === 1 || id === 32) ? t.drops > 0 : false);
+			rows.appendChild(E('tr', { 'class': warnRow ? 'is-row-warn' : '' },
 				fields.map(function(v) { return E('td', {}, String(v)); })));
 		});
+	}
+	render.reset = function() {
+		totals = {};
 	};
+	return render;
 }
 
 function editor(cfg, options, apply) {
@@ -381,8 +403,10 @@ return baseclass.extend({
 			});
 		}
 		var pane = E('div', { 'class': 'cp-pane cp-hqos' }, [
-			UI.card('流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])],
-				UI.btn('刷新队列统计', refresh, 'is-sm'))
+			UI.card('流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])], [
+				UI.btn('重置本页计数', function() { render.reset(); return refresh(); }, 'is-sm is-ghost'),
+				UI.btn('刷新队列统计', refresh, 'is-sm')
+			])
 		]);
 		return {
 			el: pane,
