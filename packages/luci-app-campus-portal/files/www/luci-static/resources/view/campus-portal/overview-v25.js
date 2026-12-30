@@ -559,8 +559,16 @@ return view.extend({
 			{ value: 'wireless', label: '无线双拨' }
 		], this.cfg.global.mode, function(mode) {
 			if (mode === self.cfg.global.mode) return;
-			// 切换只改草稿模式，保留现有出口及固定出口规则，便于切回。
-			self.cfg.global.mode = mode;
+			// 只迁移整组有线默认值，任意一项已自定义就保留原组合。
+			var g = self.cfg.global;
+			if (g.mode === 'wired' && mode === 'wireless' &&
+				[2, 3].indexOf(Number(g.interval)) >= 0 && Number(g.ping_timeout) === 1 && Number(g.status_timeout) === 2) {
+				g.interval = 5;
+				g.ping_timeout = 3;
+				g.status_timeout = 4;
+			}
+			g.mode = mode;
+			self.syncGlobalControls();
 			self.markDirty();
 			self.refreshConfigViews();
 		}, this.readonly);

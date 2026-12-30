@@ -9,12 +9,14 @@ local function link_status(q)
     local link=bus:call("network.interface."..q.interface,"status",{}) or {};bus:close()
     return link
 end
+local function address_ready(q)
+    local _,_,_,reason=U.link_address(link_status(q),q.link.device)
+    return not reason
+end
 local function identity(q)
-    local link=link_status(q)
-    local ip=(link["ipv4-address"] or {})[1]
-    local gateway
-    for _,r in ipairs(link.route or {})do if r.target=="0.0.0.0" and r.mask==0 then gateway=r.nexthop;break end end
-    return link.up and ip and ip.address==q.link.ip and (not q.link.mask or ip.mask==q.link.mask) and (link.l3_device or link.device)==q.link.device and gateway==q.link.gateway
+    local ip,mask,gateway,reason=U.link_address(link_status(q),q.link.device)
+    return not reason and ip==q.link.ip and (not q.link.mask or mask==q.link.mask) and gateway==q.link.gateway
+        and U.ifindex(q.link.device)==q.ticket.ifindex
 end
 -- 任务排队及读取门户页面时 STA 都可能换 AP，提交账号前要再次核对。
 local function guard(q)
@@ -22,7 +24,7 @@ local function guard(q)
     if U.wireless(q.config) then
         local matches,code,w=Wifi.check(q)
         if not matches then
-            return {kind='temporary',code=code,wifi_error=code,wifi=w,wifi_locked=q.wifi_locked}
+            return {kind='temporary',code=code,wifi_error=code,wifi=w}
         end
     end
 end
@@ -36,24 +38,11 @@ function M.execute(q)
     assert(dev~='' and q.link.device==dev and t.ifindex>0 and U.ifindex(dev)==t.ifindex,'identity_changed')
     if q.task=='wifi_recover' then
         assert(U.wireless(q.config),'invalid_task')
-        -- 等另一频段恢复期间可能已自动连上，避免无谓断开。
-        local matches,code=Wifi.check(q)
-        if code=='wireless_reloading' then return {code=code,wifi_attempted=false} end
-        if code=='bssid_lock_failed' then
-            return {code=code,wifi_locked=false,wifi_attempted=true,recovery_stage='lock'}
-        end
-        if matches and (U.read('/sys/class/net/'..dev..'/carrier',8) or ''):match('^1') then
-            -- 已关联不代表 DHCP 成功。任务排队后再查一次，保护刚拿到租约的出口。
-            local address=q.dhcp_stuck and (link_status(q)['ipv4-address'] or {})[1]
-            if not q.dhcp_stuck or (address and U.ip(address.address)) then
-                return {code='link_recovered',wifi_locked=q.wifi_locked,wifi_attempted=false}
-            end
-        end
-        return Wifi.reconnect(q)
+        -- 关联、信道和退租顺序统一由重连函数管理，最后一刻复核 DHCP。
+        return Wifi.reconnect(q,function() return address_ready(q) end)
     end
     if q.task=='recover' then
-        local live=link_status(q)
-        if live.up and (live['ipv4-address'] or {})[1] then return {code='link_recovered'} end
+        if address_ready(q) then return {code='link_recovered'} end
         local bus=assert(require('ubus').connect(nil,1))
         local _,code=bus:call('network.interface.'..q.interface,'renew',{})
         bus:close()
@@ -71,12 +60,15 @@ function M.execute(q)
     local argv,input,deadline=Portal.request(Portal.login(q.config,q.account,q.outlet,q.link.ip,page),q.link.ip,q.config.auth_timeout)
     local at=U.now()
     local response=P.run(argv,input,deadline)
-    blocked=guard(q)
-    if blocked then return blocked end
     local status=Portal.response(response)
     local result
     if response.code==0 and response.reason=='exited'and status==200 then result=Portal.parse(response.out)
     else result={kind='temporary',code=response.reason=='timeout'and'auth_timeout'or status and(status>=300 and status<400 and'auth_redirect'or'auth_http_error')or'portal_unreachable'}end
+    -- 明确的错密响应不能被最后一次观测超时吞掉，否则会再次发送同一份凭据。
+    if result.code~='credentials_rejected' then
+        blocked=guard(q)
+        if blocked then return blocked end
+    end
     result.probes={}
     result.probes[#result.probes+1]={source='portal',success=result.kind=='accepted',code=result.code,http=status,elapsed=U.now()-at}
     return result

@@ -19,7 +19,8 @@ stop_service() {
     # No worker can need draining until the supervisor holds its file lock.
     [ -f /var/run/campus-portal/daemon.lock ] || return 0
     /usr/bin/lua -e 'local f=require("nixio").open("/var/run/campus-portal/daemon.lock","a","600"); if f and f:lock("tlock") then f:close(); os.exit(0) end; os.exit(1)' && return 0
-    touch /var/run/campus-portal/stop
+    # 明确停用必须摘口，只有紧接着启动新实例才允许无线守护进程交接。
+    printf '%s' "${campus_stop_reason:-stop}" > /var/run/campus-portal/stop
     # Allow in-flight jobs to be killed and reaped before procd terminates Lua.
     local i=0
     while [ "$i" -lt 25 ] && [ -f /var/run/campus-portal/stop ]; do
@@ -32,8 +33,13 @@ service_triggers() {
     procd_add_reload_trigger campus_portal
     procd_add_raw_trigger "interface.*" 1000 /usr/libexec/campus-portal-firewall
 }
+restart() {
+    trap '' TERM
+    campus_stop_reason=restart stop "$@"
+    start "$@"
+}
 reload_service() {
-    stop
+    campus_stop_reason=restart stop
     if [ "$(uci -q get campus_portal.main.enabled)" != 1 ] && [ -d /var/run/campus-portal ]; then
         /usr/bin/lua -e 'assert(require("campus.forwarding").cleanup())' || return 1
     fi

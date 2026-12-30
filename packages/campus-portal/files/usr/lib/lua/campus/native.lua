@@ -184,7 +184,7 @@ function M.request(bus, sid, input, stage, prepare_wireless)
                 if type(op[2])=='string' and managed_name('wireless',op[2]) then changed=true;break end
             end
         end
-        if prepare_wireless and changed then S.release_wireless() end
+        if prepare_wireless and changed then S.release_wireless(bus) end
         return {config=C.public(changes.config),conflicts=changes.conflicts,wireless_changed=changed}
     end
     local preview = {}

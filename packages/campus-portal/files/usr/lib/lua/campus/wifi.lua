@@ -38,21 +38,22 @@ end
 
 -- 先确认 PID 没有被其他进程复用，再让 udhcpc 趁旧 AP 仍在线时单播退租。
 function M.release_dhcp(sta)
-    if sta~='apcli0' and sta~='apclix0' then return false end
+    if sta~='apcli0' and sta~='apclix0' then return 'client_missing' end
+    local leased=false
+    for _,a in ipairs(n.getifaddrs() or {}) do
+        if a.name==sta and U.ip(a.addr) and a.addr~='0.0.0.0' then leased=true;break end
+    end
+    if not leased then return 'no_lease' end
     local pid=tonumber((U.read(M.pid_prefix..sta..'.pid',32) or ''):match('^%s*(%d+)%s*$'))
-    if not pid or pid<=1 or pid>4194304 then return false end
+    if not pid or pid<=1 or pid>4194304 then return 'client_missing' end
     local cmd=U.read('/proc/'..pid..'/cmdline',4096) or ''
     local program=(cmd:match('^([^%z]+)') or ''):match('[^/]+$')
     if program~='udhcpc'
-        or not (cmd:find('\0-i\0'..sta..'\0',1,true) or cmd:find('\0-i'..sta..'\0',1,true)) then return false end
-    for _,a in ipairs(n.getifaddrs() or {}) do
-        if a.name==sta and U.ip(a.addr) and a.addr~='0.0.0.0' then
-            if not n.kill(pid,0) or not n.kill(pid,(n.const or {}).SIGUSR2 or 12) then return false end
-            M.sleep(0,300000000)
-            return true
-        end
-    end
-    return false
+        or not (cmd:find('\0-i\0'..sta..'\0',1,true) or cmd:find('\0-i'..sta..'\0',1,true))
+        or not n.kill(pid,0) then return 'client_missing' end
+    if not n.kill(pid,(n.const or {}).SIGUSR2 or 12) then return 'release_failed' end
+    M.sleep(0,300000000)
+    return 'release_sent'
 end
 local function pinned(o)
     return o.bssid and o.bssid~=''
@@ -100,8 +101,15 @@ end
 local function validate(o,info)
     if info.code~=0 or (info.reason and info.reason~='exited') then return false,'bssid_status_unavailable' end
     local w=M.parse(info.out or '')
+    if not w.associated then
+        -- 输出缺行或截断不能证明断链，只有驱动明确报告未关联才立即摘口。
+        local ap=(info.out or ''):gsub('ESSID:"[^\r\n]*"',''):match('Access Point:%s*(%S+)')
+        if ap and (ap=='Not-Associated' or ap=='00:00:00:00:00:00' or ap:lower()=='ff:ff:ff:ff:ff:ff') then
+            return false,'wait_link',w
+        end
+        return false,'bssid_status_unavailable'
+    end
     if pinned(o) and w.bssid~=o.bssid:lower() then return false,'bssid_mismatch',w end
-    if not w.associated then return false,'wait_link',w end
     local valid_ssid=type(w.ssid)=='string' and w.ssid~='' and w.ssid:lower()~='off/any'
     if not pinned(o) then
         -- 未锁 BSSID 时必须明确观测到非空且非 off/any 的 ESSID，并与配置精确一致才允许放行。
@@ -113,52 +121,66 @@ local function validate(o,info)
     return true,nil,w
 end
 
--- 只在指定 BSSID 时禁止自动漫游。重复写入会打断驱动正在进行的连接。
-local function lock(q,sta)
-    if not pinned(q.outlet) or q.wifi_locked then return true end
-    q.wifi_locked=set(sta,'ApCliAutoConnect=0')
-    return q.wifi_locked
-end
+-- 日常检查不能写驱动，mt_wifi 设置 AutoConnect=0 会直接关闭 STA。
 function M.check(q)
     if not U.wireless(q.config) then return true end
     if M.reloading() then return false,'wireless_reloading' end
     local sta=assert(U.radios[q.outlet.radio],'unsupported_radio').sta
-    if not lock(q,sta) then return false,'bssid_lock_failed' end
-    return validate(q.outlet,P.run(command(sta),'',2))
+    local ok,result=pcall(P.run,command(sta),'',2)
+    if not ok then return false,'bssid_status_unavailable' end
+    return validate(q.outlet,result)
 end
 
--- 守护进程仅异步读取本射频，避免 rpcd 扫描锁和慢 ioctl 阻塞另一出口探活。
-function M.reset(e)
+-- 普通 ifup/ifdown 只催一次复查。实例替换后旧任务的结果和历史关联均不可复用。
+function M.reset(e,hotplug)
+    e.wifi_next=0
+    if hotplug then return end
     if e.wifi_job then P.cancel(e.wifi_job);e.wifi_discard=true end
-    e.wifi=nil;e.wifi_locked=false;e.wifi_error=nil;e.wifi_next=0
+    e.wifi=nil;e.wifi_error=nil;e.wifi_pending=nil;e.wifi_misses=0
 end
-function M.monitor(e,now)
+
+local transient={bssid_status_unavailable=true,ssid_status_unavailable=true,wireless_reloading=true}
+-- 只按真实采样计数，不能让 40ms 调度循环消耗宽限。宽限内保留转发，暂停认证。
+function M.record(e,now,code,w)
+    -- 认证任务先返回时，丢弃尚未回收的旧采样，防止旧结果覆盖新发现的漫游。
+    if e.wifi_job then P.cancel(e.wifi_job);e.wifi_discard=true end
+    local before,previous=e.wifi,e.wifi_error
+    e.wifi_next=now+2
+    if transient[code] then
+        e.wifi_misses=(e.wifi_misses or 0)+1
+        if e.wifi_misses<=3 and before and before.associated and not previous then
+            e.wifi_pending=code
+            return false
+        end
+        w=nil
+    else
+        e.wifi_misses=0
+    end
+    e.wifi_pending=nil
+    e.wifi=w;e.wifi_error=code
+    return previous~=code or not before or not w or before.bssid~=w.bssid or before.ssid~=w.ssid
+end
+
+function M.monitor(e,now,reloading)
     if e.wifi_job then
         local result=P.poll(e.wifi_job)
         if not result then return false end
         e.wifi_job=nil
         if e.wifi_discard then e.wifi_discard=nil
-        elseif e.locking and result.code==0 and result.reason=='exited' then
-            e.wifi_locked=true
         else
-            local previous=e.wifi_error
-            local first=not e.wifi and not previous
-            if e.locking then
-                e.wifi_error='bssid_lock_failed'
-            else
-                local _,code,w=validate(e.outlet,result)
-                e.wifi=w;e.wifi_error=code
-            end
-            e.wifi_next=now+2
-            return first or previous~=e.wifi_error
+            local _,code,w=validate(e.outlet,result)
+            local changed=M.record(e,now,code,w)
+            -- 超时本身已消耗两秒，复核按上次发起时间排队，避免重复等待。
+            if e.wifi_pending then e.wifi_next=(e.wifi_started or now)+2 end
+            return changed
         end
     end
-    if e.link.ifindex==0 or now<e.wifi_next or (e.job and e.task=='wifi_recover') then return false end
-    if M.reloading() then e.wifi_next=now+1;return false end
-    -- 锁定失败后交给串行恢复队列，避免每次状态采集都重复写驱动。
-    if e.wifi_error=='bssid_lock_failed' then return false end
-    e.locking=pinned(e.outlet) and not e.wifi_locked
-    e.wifi_job=P.spawn(command(e.link.device,e.locking and 'ApCliAutoConnect=0'),'',e.locking and 5 or 2)
+    if e.link.ifindex==0 or now<(e.wifi_next or 0) or (e.job and e.task=='wifi_recover') then return false end
+    if reloading==nil then reloading=M.reloading() end
+    if reloading then return M.record(e,now,'wireless_reloading') end
+    local ok,job=pcall(P.spawn,command(e.link.device),'',2)
+    if not ok then return M.record(e,now,'bssid_status_unavailable') end
+    e.wifi_job=job;e.wifi_started=now
     return false
 end
 
@@ -176,29 +198,43 @@ local function target(radio,o)
     end
 end
 
-function M.reconnect(q)
+function M.reconnect(q,address_ready)
     local deferred={control=true,code='wireless_reloading',wifi_attempted=false}
     if M.reloading() then return deferred end
     local o=q.outlet
     local radio=assert(U.radios[o.radio],'unsupported_radio')
     local sta=radio.sta
+    local index=q.ticket and q.ticket.ifindex or U.ifindex(sta)
+    local function unchanged()
+        return index>0 and U.ifindex(sta)==index
+    end
+    local release
     local function outcome(stage,code)
         return {control=true,code=code or (stage=='complete' and 'wifi_recovery' or 'wifi_recovery_failed'),
-            wifi_locked=q.wifi_locked or false,wifi_attempted=true,recovery_stage=stage}
+            release=release,wifi_attempted=true,recovery_stage=stage}
     end
-    local current,wanted
+    -- 等待串行名额或扫描期间可能已经自愈。DHCP 卡死时还要复核网关是否已到。
+    local function recovered(matches)
+        local force=q.dhcp_stuck or (q.link and q.link.reason=='wait_address')
+        if not matches or (force and not (address_ready and address_ready())) then return end
+        if q.link and q.link.reason=='wait_link' and not (U.read('/sys/class/net/'..sta..'/carrier',8) or ''):match('^1') then return end
+        return {code='link_recovered',wifi_attempted=false}
+    end
+    if not unchanged() then return outcome('identity','identity_changed') end
+    local matches,_,w=validate(o,P.run(command(sta),'',2))
+    local done=recovered(matches)
+    if done then return done end
+    local current,wanted=w and w.channel
     if pinned(o) then
-        if not lock(q,sta) then return outcome('lock') end
-        local matches,_,w=validate(o,P.run(command(sta),'',2))
-        current=w and w.channel
         if matches and current then wanted=current
         else
             wanted=target(radio,o)
             if not wanted then return outcome('scan','bssid_target_missing') end
-            -- 扫描可能改变信道，必须在关闭 STA 前重读；同信道写入会被驱动拒绝。
-            local _,_,latest=validate(o,P.run(command(sta),'',2))
+            -- 扫描可能改变信道，关闭 STA 前重读。同信道写入会被驱动拒绝。
+            local linked,_,latest=validate(o,P.run(command(sta),'',2))
+            done=recovered(linked)
+            if done then return done end
             current=latest and latest.channel
-            -- STA 未关联时可能不报告频率，同射频的 AP 仍可提供当前信道。
             if not current then
                 local ap=P.run(command(radio.ap),'',2)
                 if ap.code==0 then current=channel(ap.out or '') end
@@ -206,22 +242,24 @@ function M.reconnect(q)
             if not current then return outcome('channel','bssid_status_unavailable') end
         end
     end
-    -- 耗时扫描后再次确认接口没有重建。
-    if q.ticket and U.ifindex(sta)~=q.ticket.ifindex then return outcome('identity','identity_changed') end
     if M.reloading() then return deferred end
-    M.release_dhcp(sta)
-    if M.reloading() then return deferred end
-    if q.ticket and U.ifindex(sta)~=q.ticket.ifindex then return outcome('identity','identity_changed') end
+    if not unchanged() then return outcome('identity','identity_changed') end
+    -- 旧 AP 仍在线时先退租，失败只记事件，不阻塞重连。
+    local sent,result=pcall(M.release_dhcp,sta)
+    release=sent and result or 'release_failed'
+    if M.reloading() then deferred.release=release;return deferred end
+    if not unchanged() then return outcome('identity','identity_changed') end
     local function configure()
+        if pinned(o) and not set(sta,'ApCliAutoConnect=0') then return 'lock' end
         if not set(sta,'ApCliEnable=0') then return 'disable' end
         if wanted and current~=wanted and not set(sta,'Channel='..wanted) then return 'channel' end
         if wanted and not set(sta,'ApCliBssid='..o.bssid) then return 'bssid' end
         return 'complete'
     end
-    -- 即使下行 ioctl 报错，驱动仍可能已关闭 STA。
+    -- 任一写入即使报错也可能已经关闭 STA，所有分支统一收尾。
     local ok,stage=pcall(configure)
-    local up=set(sta,'ApCliEnable=1')
-    return outcome(not up and 'enable' or not ok and 'configure' or stage)
+    local called,up=pcall(set,sta,'ApCliEnable=1')
+    return outcome((not called or not up) and 'enable' or not ok and 'configure' or stage)
 end
 
 return M

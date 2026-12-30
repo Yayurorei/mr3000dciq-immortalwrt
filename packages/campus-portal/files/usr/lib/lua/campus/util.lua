@@ -81,6 +81,27 @@ function M.ip(s)
     end
     return count==4 and s:match("^%d+%.%d+%.%d+%.%d+$")~=nil
 end
+-- netifd 的 up、设备、地址和默认路由必须同时就绪，单有地址不能认证或结束续租。
+local function unicast(ip)
+    if not M.ip(ip) then return false end
+    local first=tonumber(ip:match('^%d+'))
+    return first>0 and first~=127 and first<224
+end
+function M.link_address(v,dev)
+    local a=(v['ipv4-address'] or {})[1] or {}
+    local gateway
+    for _,r in ipairs(v.route or {}) do
+        if r.target=='0.0.0.0' and r.mask==0 and unicast(r.nexthop) then
+            gateway=r.nexthop
+            break
+        end
+    end
+    local reason
+    local bound=v.l3_device or v.device
+    if not v.up or not unicast(a.address) or not gateway then reason='wait_address'
+    elseif bound~=dev then reason='device_mismatch' end
+    return a.address,a.mask,gateway,reason
+end
 function M.subnet(ip,mask)
     assert(M.ip(ip) and type(mask)=="number" and mask>=0 and mask<=32 and mask==math.floor(mask))
     local value=0;for octet in ip:gmatch("%d+")do value=value*256+tonumber(octet)end

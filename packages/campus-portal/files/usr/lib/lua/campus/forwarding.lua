@@ -200,12 +200,11 @@ local function context()
             assert(slot<=10 and U.id(o.id),'forwarding_invalid_config')
             local name='cp_'..o.id
             local s=bus:call('network.interface.'..name,'status',{})or{}
-            local a=(s['ipv4-address']or{})[1]
+            local ip,mask,gateway,reason=U.link_address(s,U.outlet_device(cfg,slot,o))
             local dev=s.l3_device or s.device
             local idx=U.ifindex(U.outlet_device(cfg,slot,o))
-            c.outlets[name]={ifindex=idx,id=o.id,slot=slot,weight=o.weight,device=dev,ip=a and a.address,mask=a and a.mask,up=s.up,ssid=o.ssid,bssid=o.bssid,mac=o.mac,account=o.account,category=o.category,parent=cfg.global.parent}
+            c.outlets[name]={ifindex=idx,id=o.id,slot=slot,weight=o.weight,device=dev,ip=ip,mask=mask,gateway=gateway,up=s.up,valid=not reason,ssid=o.ssid,bssid=o.bssid,mac=o.mac,account=o.account,category=o.category,parent=cfg.global.parent}
             for _,account in ipairs(cfg.accounts or{})do if account.id==o.account then c.outlets[name].username=account.username;c.outlets[name].operator=account.operator end end
-            for _,route in ipairs(s.route or{})do if route.target=='0.0.0.0'and route.nexthop then c.outlets[name].gateway=route.nexthop end end
         end end
         local wireless=U.wireless(cfg)
         local seen,seenMac={},{}
@@ -218,7 +217,7 @@ local function context()
             local configured=o.mac or ''
             local mac_ok=U.mac(actual) and ((wireless and configured=='') or actual==configured)
             if wireless and U.mac(actual) then o.mac=actual end
-            o.valid=o.up and o.device==dev and o.ifindex>0 and U.ip(o.ip) and U.ip(o.gateway)
+            o.valid=o.valid and o.ifindex>0
                 and mac_ok and (U.read(root..'carrier',8) or ''):sub(1,1)=='1'
             if o.valid then
                 if seen[o.ip] then o.valid=false;seen[o.ip].valid=false end

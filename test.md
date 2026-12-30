@@ -2,6 +2,12 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## 无线双拨 5 P0 + 4 P1 实机压测验收（2026-12-30 23:54）· PASS
+
+- **热重启无损接管**：`campus-portal restart` 前后 `generation.used=7 (+0)`、`AutoConnect +0`、`hnat_flushed +0`，双路保持 50%/50% 在线。
+- **18s 8 线程双路满载 + 并发扫描压测**：`apcli0 (41 Mbps) + apclix0 (51 Mbps) = 92 Mbps` 持续吞吐；压测中并发 `scan`（9 AP）与 `config`（`ready=true`）正常；全程 `LinkDown +0`、`hnat_flushed +0`、`AutoConnect +0`、`failures=0`，负载 `0.46~0.58`，剩余内存 `307 MB`。
+- **HQoS 白名单与校验**：`hqos_save` 写入 `bypass_ip=["192.168.1.100"]` 在 `nft` `forward` 链生效并实测命中，`percent=10` 准确拦截；压测中观察到 `ifup` 后 `q4` 偶发被内核驱动切回 `sch0`（重载流控即归位 `sch2`），记入后续观察项。
+
 ## mtk-hqos-tier 1.1.0 与融合热修实机烟雾验证（2026-12-30 23:12）· PASS（简化流程）
 
 - **静态检查**：`sh -n`（`hqos-tier-ctl`、`qdma.sh`、`nft.sh`、`init.d/hqos-tier`）全通过，0 CRLF。

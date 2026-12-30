@@ -283,14 +283,30 @@ end
 function M.runtime(operations,rollback)
     for _,op in ipairs(operations)do assert(op.kind~="file","unsupported_runtime_operation")end
 end
-function M.release_wireless()
+-- 读已生效的配置，不能按 LuCI 草稿选射频。切换模式时旧 STA 仍可能持有租约。
+function M.release_wireless(bus,cfg)
+    cfg=cfg or require('campus.config').load(bus)
+    if not U.wireless(cfg) or cfg.global.enabled~='1' then return end
+    local sections=(bus:call('uci','get',{config='wireless',type='wifi-iface'}) or {}).values or {}
     local wifi=require('campus.wifi')
-    wifi.release_dhcp('apcli0')
-    wifi.release_dhcp('apclix0')
+    local results={}
+    for _,o in ipairs(cfg.outlets) do
+        local name='cp_'..o.id
+        local w=sections[name]
+        local radio=U.radios[o.radio]
+        if o.enabled=='1' and radio and w and w.campus_portal_owner=='campus-portal'
+            and w.mode=='sta' and w.disabled~='1' and w.device==o.radio and w.network==name then
+            local live=bus:call('network.interface.'..name,'status',{}) or {}
+            if (live.l3_device or live.device)==radio.sta then
+                results[radio.sta]=wifi.release_dhcp(radio.sta)
+            end
+        end
+    end
+    return results
 end
 function M.reload(bus,wireless)
     -- netifd 重读配置也可能先拆 STA，必须在两个 reload 之前完成退租。
-    if wireless then M.release_wireless() end
+    if wireless then M.release_wireless(bus) end
     M.call(bus,"network","reload",{})
     if wireless then assert(P.ok({"/sbin/wifi","reload"},"",20),"wireless_reload_failed") end
     assert(P.ok({"/etc/init.d/firewall","reload"},"",10),"firewall_reload_failed")

@@ -7,7 +7,7 @@ local function wifi_status(e,o,now)
     local w=e.wifi or {}
     local r=e.wifi_recovery or {}
     return {associated=w.associated or false,bssid=w.bssid or '',channel=w.channel or 0,
-        signal=w.signal or J.null,ssid=w.ssid or '',locked=e.wifi_locked or false,
+        signal=w.signal or J.null,ssid=w.ssid or '',locked=not not (o.bssid and o.bssid~='' and w.associated and w.bssid==o.bssid:lower() and not e.wifi_error),
         retry_in=math.max(0,(r.next_at or 0)-now)}
 end
 function M.event(events,id,code,category,level,control,detail)
@@ -52,7 +52,7 @@ function M.snapshot(cfg,ctx)
             weight_share=live[slot] and o.weight/total or 0,rx_mbps=e.rx or 0,tx_mbps=e.tx or 0,
             download_mbps=o.download_mbps,upload_mbps=o.upload_mbps,rtt_ms=s.rtt_ms or 0,
             probe_source=s.probe_source or '',wifi=U.wireless(cfg) and wifi_status(e,o,now) or nil,
-            failures=s.failures or 0,retries=s.retries or 0,next_in=math.max(0,(s.next_at or 0)-now),
+            auth_paused=s.auth_paused or false,failures=s.failures or 0,retries=s.retries or 0,next_in=math.max(0,(s.next_at or 0)-now),
             last_check=s.last_check or 0,last_check_ts=s.last_check_ts or 0,last_recovery=s.last_recovery or 0,
             last_failure=s.last_failure or J.null,probes=s.probes or {}}
     end end

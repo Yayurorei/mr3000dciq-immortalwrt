@@ -16,24 +16,26 @@ local function consume(file)
     local data=U.read(root..file,128)
     if data then os.remove(root..file);return data:match('^%s*(.-)%s*$') end
 end
-local function link(bus,e)
+local function link(bus,e,initial,now)
     local dev=e.device
     local base='/sys/class/net/'..dev..'/'
     local v=bus:call('network.interface.'..e.name,'status',{}) or {}
-    local a=(v['ipv4-address'] or {})[1] or {}
+    local ip,mask,gateway,address_error=U.link_address(v,dev)
     local raw_mac=(U.read(base..'address',64) or ''):match('^[%x:]+')
-    local l={device=dev,ifindex=U.ifindex(dev),ip=a.address,mask=a.mask,
+    local l={device=dev,ifindex=U.ifindex(dev),ip=ip,mask=mask,gateway=gateway,
         mac=raw_mac and raw_mac:lower() or nil}
-    for _,r in ipairs(v.route or {}) do
-        if r.target=='0.0.0.0' and r.mask==0 then l.gateway=r.nexthop;break end
-    end
     local carrier=(U.read(base..'carrier',8) or ''):match('^1')
     if e.wifi_recovery then
         l.carrier=carrier~=nil
-        -- 热插拔或接口重建会丢失驱动锁，即使 IP 和 MAC 均未变化也要重新确认。
-        if consume('wifi-'..e.name) or not e.link or e.link.ifindex~=l.ifindex then
+        local hotplug=consume('wifi-'..e.name)
+        if not e.link or e.link.ifindex~=l.ifindex then
             Wifi.reset(e)
-        end
+            -- 仅接管旧规则时同步读首样，普通启动仍由异步监控采集。
+            if initial and l.ifindex>0 then
+                local _,code,w=Wifi.check({config=initial,outlet=e.outlet})
+                if U.ifindex(dev)==l.ifindex then Wifi.record(e,now,code,w) end
+            end
+        elseif hotplug then Wifi.reset(e,true) end
         if e.wifi_error then l.reason=e.wifi_error
         elseif not e.wifi or not e.wifi.associated then l.reason='wait_link'
         else
@@ -48,7 +50,7 @@ local function link(bus,e)
     if l.ifindex==0 or not carrier then l.reason='wait_link'
     elseif not mac_ok then l.reason='duplicate_upstream_identity'
     elseif l.reason then return l
-    elseif not v.up or (v.l3_device or v.device)~=dev or not U.ip(l.ip) or not U.ip(l.gateway) then l.reason='wait_address'
+    elseif address_error then l.reason=address_error
     else l.valid=true end
     return l
 end
@@ -85,11 +87,13 @@ function M.probe(ctx,e,now)
         if e.probing~=ticket then return end
         e.probing=nil
         if not State.valid(s,ticket,at) then return end
-        if peer and not State.valid(peer.state,peerTicket,at) then peer=nil end
+        if peer and (not State.valid(peer.state,peerTicket,at) or not peer.member or not peer.state.online) then peer=nil end
+        -- 已提交的成员仍继续探活，复核期间不能用旧探测回执重新准入。
+        if e.wifi_pending and not s.online and answer.success then s.recover_hits=0;return end
         local before=s.online
         if not answer.success and answer.code~='local_probe_error' and not routeOK then
             s.online=false;s.state='down';s.code='route_isolation_failed';s.next_at=at+ctx.g.interval
-            s.confirm=nil;ctx.nextAudit=at;ctx.dirty=true
+            e.control=false;s.confirm=nil;s.recover_hits=0;s.soft_failures=0;ctx.nextAudit=at;ctx.dirty=true
         else State.probe(s,answer,at,ctx.g,confirm,peer) end
         if before~=s.online then
             ctx.dirty=true
@@ -153,20 +157,34 @@ end
 
 local function waiting_dhcp(e)
     return e.wifi_recovery and e.wifi and e.wifi.associated and e.link.reason=='wait_address'
-        and (e.link.ip or '')==''
 end
 
-local function observe(ctx,bus,now,forced)
+-- 以锁释放为起点延后主动断开，健康出口仍能验证和转发。
+local function reloadState(ctx,now,busy)
+    if ctx.reloading and not busy then
+        for _,e in ipairs(ctx.entries) do
+            if e.wifi_recovery then
+                -- 额外五秒只约束断开重连，不额外推迟 DHCP 续租。
+                e.dhcp_settle_until=e.dhcp_settle_until or e.settle_until or 0
+                e.settle_until=math.max(e.settle_until or 0,now+5)
+                e.wifi_next=0
+            end
+        end
+    end
+    ctx.reloading=busy
+end
+local function observe(ctx,bus,now,forced,initial)
+    if ctx.g and U.wireless(ctx.g) then reloadState(ctx,now,Wifi.reloading()) end
     local seen,seenMac={},{}
     for _,e in ipairs(ctx.entries) do
-        local l=link(bus,e)
+        local l=link(bus,e,initial and ctx.g,now)
         local prev=e.link
         e.link=l
         if e.wifi_recovery then
             -- 首次启动、STA 重建和新关联都要给驱动及 DHCP 留出稳定时间。
             if not prev or prev.ifindex~=l.ifindex or (l.carrier and not prev.carrier)
                 or (l.bssid and l.bssid~=prev.bssid) then
-                e.settle_until=now+10
+                e.settle_until=now+10;e.dhcp_settle_until=e.settle_until
                 e.dhcp_retries=0
             end
             if not waiting_dhcp(e) then e.dhcp_retries=0 end
@@ -198,8 +216,12 @@ local function observe(ctx,bus,now,forced)
             -- 关闭 STA 本身也会触发掉线通知，不能在写回 Enable=1 前杀掉恢复任务。
             if e.job and e.task~='wifi_recover' then P.cancel(e.job) end
             e.control=false;e.probing=nil;e.recorded=false;e.member=nil
-            s.need_status=e.link.valid;s.need_login=nil
-            s.force=s.force or forced=='all' or forced==s.id
+            if e.wifi_recovery and not e.link.valid then ctx.collectUntil=nil end
+            if forced=='all' or forced==s.id then
+                State.force(s)
+                if e.pausepath then os.remove(e.pausepath) end
+            end
+            s.need_status=e.link.valid and not s.auth_paused and not s.force;s.need_login=nil
             s.next_at=now+(e.slot-1)*.08
             s.retry_at=now+(e.link.valid and 0 or 10)
             ctx.super.link_identity_ver=ctx.super.link_identity_ver+1
@@ -289,19 +311,32 @@ local function globalResult(ctx,task,now)
         end
         if m and e.state.maintenance=='conntrack_cleanup_failed' then e.state.maintenance='' end
     end
+    -- 双拨首次入池即安排只读核验，避免重启接管必须等满首个巡检周期。
+    if not ctx.audit and U.wireless(ctx.g) and next(r.members) then ctx.nextAudit=now end
 end
 local function recoveryResult(ctx,e,data,now)
     -- 恢复过程中地址和链路版本会变化。只结算本次退避，重新观测后才允许入网。
     if not data or not U.equal(data.ticket,e.ticket) then data={code='worker_timeout'} end
     if data.wifi_attempted~=false then
         Recovery.attempt(e.wifi_recovery,now)
-        e.settle_until=now+10
+        e.settle_until=now+10;e.dhcp_settle_until=e.settle_until
     end
-    if State.valid(e.state,e.ticket,now) and data.wifi_locked~=nil then e.wifi_locked=data.wifi_locked end
-    e.wifi=nil;e.wifi_error=data.code=='bssid_lock_failed' and data.code or nil;e.wifi_next=0
+    if data.code=='wireless_reloading' then reloadState(ctx,now,true) end
+    Wifi.reset(e)
     ctx.observeSoon=true
     local ok=data.code=='wifi_recovery' or data.code=='link_recovered'
-    ctx.event(e.state.id,data.code,'system',ok and 'info' or 'warn',nil,data.recovery_stage)
+    local detail=data.recovery_stage or ''
+    if data.release then detail=detail..' '..data.release end
+    ctx.event(e.state.id,data.code,'system',ok and 'info' or 'warn',nil,detail)
+end
+-- 错密只在被拒时写一次，设备重启仍暂停。文件仅保存配置指纹，不保存账号和密码。
+local function pauseKey()
+    local ok,r=P.ok({'/usr/bin/sha256sum','/etc/config/campus_portal'},'',2)
+    return ok and r.out:match('^%x+') or nil
+end
+local function savePause(e)
+    U.mkdir('/etc/campus-portal')
+    U.write(e.pausepath,assert(e.config_key))
 end
 local function workers(ctx,now)
     local statusCount,heavy=0,0
@@ -318,14 +353,22 @@ local function workers(ctx,now)
                 elseif State.valid(s,e.ticket,now) and data and U.equal(data.ticket,e.ticket) then
                     local wasOnline=s.online
                     if data.wifi_error then
-                        -- 认证前发现漫游，立即停止探测和放行，下一轮统一更新链路身份。
-                        Wifi.reset(e)
-                        e.wifi=data.wifi;e.wifi_error=data.wifi_error;e.wifi_locked=data.wifi_locked
-                        e.control=false;e.probing=nil;s.online=false;ctx.observeSoon=true
+                        -- 认证前复核也会超时。沿用监控的宽限，明确漫游才立即撤销控制权。
+                        if data.wifi_error=='wireless_reloading' then reloadState(ctx,now,true) end
+                        Wifi.record(e,now,data.wifi_error,data.wifi)
+                        if e.wifi_error then
+                            e.control=false;e.probing=nil;s.online=false;ctx.observeSoon=true
+                        else
+                            s.need_status=true;s.retry_at=now+2
+                        end
                     elseif e.task=='status' then State.portal(s,data,now,ctx.g)
-                    elseif e.task=='login' then State.login(s,data,now,ctx.g)
+                    elseif e.task=='login' then
+                        State.login(s,data,now,ctx.g)
+                        if s.auth_paused and e.pausepath and not pcall(savePause,e) then
+                            ctx.event(s.id,'auth_pause_write_failed','system','warn')
+                        end
                     else
-                        -- 只累计同一关联下未拿到地址的续租，给每次 Discover 完整的等待窗口。
+                        -- 在同一关联下累计地址或默认路由未就绪的续租次数。
                         if waiting_dhcp(e) and (data.code=='dhcp_recovery' or data.code=='dhcp_recovery_failed') then
                             e.dhcp_retries=(e.dhcp_retries or 0)+1
                         end
@@ -333,7 +376,9 @@ local function workers(ctx,now)
                     end
                     if wasOnline~=s.online then ctx.dirty=true end
                     ctx.event(s.id,data.code,'auth',(data.error or data.wifi_error) and 'warn' or 'info')
-                elseif e.link.valid then s.need_status=true;s.retry_at=now+ctx.g.retry_initial end
+                elseif State.valid(s,e.ticket,now) and e.task=='status' and r.reason=='timeout' then
+                    State.portal(s,{kind='unknown',code='portal_status_timeout'},now,ctx.g)
+                elseif e.link.valid and not s.auth_paused then s.need_status=true;s.retry_at=now+ctx.g.retry_initial end
             elseif e.task=='wifi_recover' then repairing=true
             elseif e.task=='status' then statusCount=statusCount+1 else heavy=heavy+1 end
         end
@@ -343,32 +388,41 @@ local function workers(ctx,now)
         if e.wifi_recovery then
             Recovery.health(e.wifi_recovery,s.online and s.state=='healthy' and s.reachable,now)
         end
-        if e.control and not e.probing and now>=s.next_at then M.probe(ctx,e,now) end
+        local trusted=not e.wifi_recovery or (not ctx.reloading and not e.wifi_pending and not e.wifi_error
+            and e.wifi and e.wifi.associated and e.link.valid)
+        if e.control and not s.auth_paused and not e.probing and (trusted or s.online) and now>=s.next_at then M.probe(ctx,e,now) end
         if not e.job and now>=s.retry_at then
             local task,timeout
             local settled=now>=(e.settle_until or 0)
             local stuck=waiting_dhcp(e) and (e.dhcp_retries or 0)>=3
             local shared=ctx.outage.shared_outage or ctx.outage.operators[e.account.operator].outage
             -- 两路恢复共用一个执行名额，扫描和退避均不阻塞另一路的探活、认证。
-            if e.wifi_recovery and settled and (e.wifi or e.wifi_error) and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
+            if e.wifi_recovery and not ctx.reloading and not e.wifi_pending and settled and (e.wifi or e.wifi_error) and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
                 and not e.member and e.link.ifindex>0 and Recovery.ready(e.wifi_recovery,now)
                 and (stuck or e.link.reason=='wait_link' or e.link.reason=='bssid_mismatch' or e.link.reason=='ssid_mismatch'
                     or e.link.reason=='ssid_status_unavailable'
-                    or e.link.reason=='bssid_lock_failed' or e.link.reason=='bssid_status_unavailable') then
+                    or e.link.reason=='bssid_status_unavailable') then
                 if Wifi.reloading() then
                     -- 轮询周期只有 40ms，持锁期间不必每轮都打开锁文件。
-                    s.retry_at=now+1
+                    reloadState(ctx,now,true);s.retry_at=now+1
                 else
                     task='wifi_recover';timeout=55;repairing=true
                 end
-            elseif e.control and not s.online and (s.force or s.need_login) and not e.member and not ctx.writer and heavy<1
-                and now>=ctx.loginAfter and (not shared or s.force or not s.ever_online or (s.offline or 0)>=3) then
+            elseif trusted and e.control and not ctx.blocked and not s.auth_paused and not s.online
+                and (s.force or s.need_login or s.fallback_login) and not e.member and not ctx.writer and heavy<1
+                and now>=ctx.loginAfter and (not shared or s.force or s.fallback_login or not s.ever_online or (s.offline or 0)>=3) then
+                if s.fallback_login then
+                    s.fallback_login=nil;s.fallback_used=true
+                    ctx.event(s.id,'portal_status_fallback','auth','warn')
+                end
                 task='login';timeout=ctx.g.status_timeout+ctx.g.auth_timeout+3
                 ctx.loginAfter=now+(shared and 30 or 3)
-            elseif e.control and s.need_status and statusCount<3 and not s.force then
+            elseif trusted and e.control and s.need_status and statusCount<3 and not s.force and not s.auth_paused and not s.fallback_login then
                 task='status';timeout=ctx.g.status_timeout+1;s.need_status=nil
-            elseif not shared and settled and not stuck and e.link.reason=='wait_address' and heavy<1 and not ctx.writer then
-                if e.wifi_recovery and Wifi.reloading() then s.retry_at=now+1
+            -- 设备绑定错误交给 netifd 复核，不计入断开 STA 的升级次数。
+            elseif not shared and now>=(e.dhcp_settle_until or e.settle_until or 0) and not stuck
+                and (e.link.reason=='wait_address' or e.link.reason=='device_mismatch') and heavy<1 and not ctx.writer then
+                if e.wifi_recovery and (ctx.reloading or Wifi.reloading()) then reloadState(ctx,now,true);s.retry_at=now+1
                 else task='recover';timeout=5;s.retry_at=now+30 end
             end
             if task then
@@ -377,16 +431,14 @@ local function workers(ctx,now)
                 local t=State.ticket(s,task,math.ceil(now+timeout))
                 e.ticket=t;e.task=task
                 e.job=spawn({ticket=t,task=task,interface=e.name,link=e.link,outlet=e.outlet,
-                    config=ctx.g,wifi_locked=e.wifi_locked,dhcp_stuck=stuck,account=task=='login' and e.account or nil},timeout)
+                    config=ctx.g,dhcp_stuck=stuck,account=task=='login' and e.account or nil},timeout)
                 if task=='status' then statusCount=statusCount+1
                 elseif task~='wifi_recover' then heavy=heavy+1 end
             end
         end
     end
 end
--- A procd respawn can inherit a working ruleset. Verify it before using the
--- control routes. Give fresh probes a window before the first withdrawal.
--- A clean stop writes running=false and always takes the cold-start path.
+-- 只有旧快照、当前关联、认证凭据和内核规则同时可信时才接管。
 function M.resume(ctx,prior,now)
     if not prior or prior.running~=true or not prior.audit or prior.audit.state~='ok'
         or prior.audit.drift or type(prior.updated_at)~='number' or now<prior.updated_at
@@ -394,19 +446,56 @@ function M.resume(ctx,prior,now)
         or #ctx.entries==0 or #prior.outlets~=#ctx.entries then return end
     for i,e in ipairs(ctx.entries) do
         local o=prior.outlets[i]
-        if type(o)~='table' or not e.link.valid or e.state.force or not e.stamp
+        if type(o)~='table' or not e.link.valid or e.state.force or e.state.auth_paused or not e.stamp
             or U.read(e.authpath,64)~=e.stamp or o.id~=e.outlet.id or o.slot~=e.slot
             or o.ip~=e.link.ip or o.actual_mac~=e.link.mac or not o.forwarding_ready
             or not o.authenticated or o.state~='healthy' then return end
+        if e.wifi_recovery and (not e.wifi or not e.wifi.associated or e.wifi_error or e.wifi_pending
+            or not o.wifi or not o.wifi.associated or o.wifi.bssid~=e.wifi.bssid or o.device~=e.device
+            or type(o.generation)~='number' or o.generation<1 or o.generation>255) then return end
     end
     if not P.ok({'/usr/libexec/campus-portal-forwarding','verify'},'',5) then return end
-    for _,e in ipairs(ctx.entries) do
+    for i,e in ipairs(ctx.entries) do
         e.control=true
-        e.state.authenticated=true
+        local s=e.state
+        s.authenticated=true
+        if e.wifi_recovery then
+            -- 仍在转发的旧成员无需再次入池，首轮提交不能因无线探测尚未结束摘口。
+            e.member={mark_id=prior.outlets[i].generation}
+            s.online=true;s.ever_online=true;s.reachable=true;s.state='healthy';s.code='online'
+            s.need_status=nil;e.recorded=true
+            ctx.audit=prior.audit
+        end
+    end
+    if ctx.g and U.wireless(ctx.g) then
+        ctx.used=prior.generation and prior.generation.used
+        ctx.pin_slots={}
+        for _,pin in ipairs(prior.pins or {}) do
+            for _,e in ipairs(ctx.entries) do
+                if pin.active_outlet==e.outlet.id then ctx.pin_slots[pin.id]=e.slot end
+            end
+        end
     end
     ctx.collectUntil=U.now()+2.2
     ctx.nextAudit=ctx.collectUntil
     return true
+end
+-- 仅热重启且配置相同（允许调整容量）时交接。停用、切模式、换凭据仍走撤销流程。
+local function handover(ctx,bus)
+    if not U.wireless(ctx.g) or U.read(root..'stop',16)~='restart' or ctx.writer or ctx.dirty
+        or not ctx.audit or ctx.audit.state~='ok' or ctx.audit.drift then return false end
+    for _,e in ipairs(ctx.entries) do
+        if not e.member or not e.state.online or e.state.state~='healthy' or not e.state.authenticated
+            or e.wifi_pending or e.wifi_error or e.withdrawing then return false end
+    end
+    local cfg=C.load(bus)
+    cfg=C.validate(cfg,cfg,true)
+    for i,o in ipairs(cfg.outlets) do
+        local old=ctx.cfg.outlets[i]
+        if not old then return false end
+        o.download_mbps=old.download_mbps;o.upload_mbps=old.upload_mbps
+    end
+    return U.equal(cfg,ctx.cfg)
 end
 function M.run()
     U.mkdir(root)
@@ -426,6 +515,8 @@ function M.run()
             if os.getenv('CAMPUS_TEST') or not U.equal(C.load(bus),cfg) then return false end
             return P.ok({'/sbin/reboot'},'',5)
         end})
+    -- 捕获本次加载的版本，避免旧登录的迟到拒绝把刚保存的新配置也暂停。
+    local config_key=pauseKey()
     local accounts={}
     for _,a in ipairs(cfg.accounts) do accounts[a.id]=a end
     for slot,o in ipairs(cfg.outlets) do if o.enabled=='1' then
@@ -436,7 +527,14 @@ function M.run()
         local ok,r=P.ok({'/usr/bin/sha256sum'},J.encode({a.username,a.password,a.operator,o.category,o.mac}),2)
         e.stamp=ok and r.out:match('^%x+')
         local prev=U.read(e.authpath,64)
-        e.state.force=prev and e.stamp and prev~=e.stamp
+        e.pausepath='/etc/campus-portal/auth-paused-'..o.id
+        local paused=U.read(e.pausepath,64)
+        e.config_key=config_key
+        if paused and (not config_key or paused==config_key) then e.state.auth_paused=true
+        else
+            if paused then os.remove(e.pausepath) end
+            e.state.force=prev and e.stamp and prev~=e.stamp
+        end
         ctx.bySlot[slot]=e;ctx.entries[#ctx.entries+1]=e
     end end
     local nextObserve,nextSample,nextWrite=0,0,0
@@ -449,12 +547,15 @@ function M.run()
             if network then ctx.nextAudit=now end
             if wireless then
                 for _,e in ipairs(ctx.entries) do
-                    if e.link and Wifi.monitor(e,now) then ctx.observeSoon=true end
+                    if e.link and Wifi.monitor(e,now,ctx.reloading) then ctx.observeSoon=true end
                 end
             end
             if forced or network or ctx.observeSoon or now>=nextObserve then
                 ctx.observeSoon=nil
-                observe(ctx,bus,now,forced);nextObserve=now+1
+                local takeover=wireless and previous and previous.running and not forced
+                observe(ctx,bus,now,forced,takeover)
+                if takeover then now=U.now() end
+                nextObserve=now+1
                 if previous then
                     if not forced and M.resume(ctx,previous,now) then
                         ctx.event('service','control_routes_verified','system','info')
@@ -503,10 +604,13 @@ function M.run()
         local called,up=pcall(P.ok,{'/usr/sbin/iwpriv',interrupted.device,'set','ApCliEnable=1'},'',5)
         if not called or not up then ctx.event(interrupted.outlet.id,'wifi_recovery_failed','system','warn') end
     end
-    local stopped,result=pcall(require('campus.commit').run,{stop=true})
-    if stopped then commitEvents(ctx,result) end
-    if not ok or not stopped then ctx.event('service','daemon_error','system','error') end
-    ctx.running=false;ctx.bySlot={}
+    local checked,keep=pcall(handover,ctx,bus)
+    if not (ok and checked and keep) then
+        local stopped,result=pcall(require('campus.commit').run,{stop=true})
+        if stopped then commitEvents(ctx,result) end
+        if not ok or not stopped then ctx.event('service','daemon_error','system','error') end
+        ctx.running=false;ctx.bySlot={}
+    end
     U.write(root..'status.json',Status.snapshot(cfg,ctx))
     os.remove(root..'stop')
     bus:close();lock:close()
