@@ -213,10 +213,11 @@ function M.reconnect(q,address_ready)
         return {control=true,code=code or (stage=='complete' and 'wifi_recovery' or 'wifi_recovery_failed'),
             release=release,wifi_attempted=true,recovery_stage=stage}
     end
-    -- 等待串行名额或扫描期间可能已经自愈。DHCP 卡死时还要复核网关是否已到。
+    -- 黑洞时旧地址和关联都还在。缺地址时也必须等 IP 和网关真的补齐才可取消重连。
     local function recovered(matches)
-        local force=q.dhcp_stuck or (q.link and q.link.reason=='wait_address')
-        if not matches or (force and not (address_ready and address_ready())) then return end
+        if q.blackhole or not matches then return end
+        local waiting=q.dhcp_stuck or (q.link and q.link.reason=='wait_address')
+        if waiting and not (address_ready and address_ready()) then return end
         if q.link and q.link.reason=='wait_link' and not (U.read('/sys/class/net/'..sta..'/carrier',8) or ''):match('^1') then return end
         return {code='link_recovered',wifi_attempted=false}
     end

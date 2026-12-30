@@ -89,7 +89,9 @@ function M.probe(ctx,e,now)
         if not State.valid(s,ticket,at) then return end
         if peer and (not State.valid(peer.state,peerTicket,at) or not peer.member or not peer.state.online) then peer=nil end
         -- 已提交的成员仍继续探活，复核期间不能用旧探测回执重新准入。
-        if e.wifi_pending and not s.online and answer.success then s.recover_hits=0;return end
+        if e.wifi_pending and not s.online and answer.success then
+            s.portal_unreachable_streak=0;s.recover_hits=0;return
+        end
         local before=s.online
         if not answer.success and answer.code~='local_probe_error' and not routeOK then
             s.online=false;s.state='down';s.code='route_isolation_failed';s.next_at=at+ctx.g.interval
@@ -122,6 +124,7 @@ function M.probe(ctx,e,now)
                     if e.probing~=ticket or complete then return end
                     pending=pending-1
                     if r.success and State.valid(candidate.state,t,at) and candidate.member then
+                        candidate.state.portal_unreachable_streak=0
                         peer=candidate;peerTicket=t;complete=true
                     elseif pending==0 then
                         if same then controls(false) else complete=true end
@@ -188,6 +191,7 @@ local function observe(ctx,bus,now,forced,initial)
                 e.dhcp_retries=0
             end
             if not waiting_dhcp(e) then e.dhcp_retries=0 end
+            if l.valid then e.dhcp_reconnect_at=nil end
         end
         if l.valid then
             if seen[l.ip] then
@@ -319,8 +323,14 @@ local function recoveryResult(ctx,e,data,now)
     if not data or not U.equal(data.ticket,e.ticket) then data={code='worker_timeout'} end
     if data.wifi_attempted~=false then
         Recovery.attempt(e.wifi_recovery,now)
+        -- 第一次缺地址仍快速重连。再次拆同一 STA 前留足 AC 老化时间，期间照常续租。
+        if e.recovering_dhcp then
+            e.dhcp_reconnect_at=now+300
+            e.dhcp_retries=0
+        end
         e.settle_until=now+10;e.dhcp_settle_until=e.settle_until
     end
+    e.recovering_dhcp=nil
     if data.code=='wireless_reloading' then reloadState(ctx,now,true) end
     Wifi.reset(e)
     ctx.observeSoon=true
@@ -347,6 +357,12 @@ local function workers(ctx,now)
             local r=P.poll(e.job)
             if r then
                 local data=r.reason=='exited' and r.code==0 and U.decode(r.out)
+                -- 整个认证进程超时也走同一套状态机，过期或换链路回执仍由票据拦截。
+                if r.reason=='timeout' and (e.task=='status' or e.task=='login') then
+                    local status=e.task=='status'
+                    data={ticket=e.ticket,kind=status and 'unknown' or 'temporary',
+                        code=status and 'portal_status_timeout' or 'portal_login_timeout'}
+                end
                 e.job=nil
                 if e.task=='wifi_recover' then
                     recoveryResult(ctx,e,data,now)
@@ -361,7 +377,9 @@ local function workers(ctx,now)
                         else
                             s.need_status=true;s.retry_at=now+2
                         end
-                    elseif e.task=='status' then State.portal(s,data,now,ctx.g)
+                    elseif e.task=='status' then
+                        local event=State.portal(s,data,now,ctx.g)
+                        if event then ctx.event(s.id,event,'auth','warn') end
                     elseif e.task=='login' then
                         State.login(s,data,now,ctx.g)
                         if s.auth_paused and e.pausepath and not pcall(savePause,e) then
@@ -376,8 +394,6 @@ local function workers(ctx,now)
                     end
                     if wasOnline~=s.online then ctx.dirty=true end
                     ctx.event(s.id,data.code,'auth',(data.error or data.wifi_error) and 'warn' or 'info')
-                elseif State.valid(s,e.ticket,now) and e.task=='status' and r.reason=='timeout' then
-                    State.portal(s,{kind='unknown',code='portal_status_timeout'},now,ctx.g)
                 elseif e.link.valid and not s.auth_paused then s.need_status=true;s.retry_at=now+ctx.g.retry_initial end
             elseif e.task=='wifi_recover' then repairing=true
             elseif e.task=='status' then statusCount=statusCount+1 else heavy=heavy+1 end
@@ -390,37 +406,60 @@ local function workers(ctx,now)
         end
         local trusted=not e.wifi_recovery or (not ctx.reloading and not e.wifi_pending and not e.wifi_error
             and e.wifi and e.wifi.associated and e.link.valid)
-        if e.control and not s.auth_paused and not e.probing and (trusted or s.online) and now>=s.next_at then M.probe(ctx,e,now) end
-        if not e.job and now>=s.retry_at then
+        local cooling=State.cooling(s,now)
+        if e.control and not s.auth_paused and not e.probing and (trusted or s.online)
+            and not (e.job and e.task=='wifi_recover') and now>=s.next_at then M.probe(ctx,e,now) end
+        -- 无对照时两路可能仍是 suspect 成员。连续门户不可达后先正常摘口，等提交完成再串行重连。
+        local blackhole=e.wifi_recovery and trusted and not s.auth_paused and not s.force
+            and s.state~='healthy' and s.portal_unreachable_streak>=3
+            and now>=(e.settle_until or 0) and Recovery.ready(e.wifi_recovery,now)
+        if not e.job and (blackhole or now>=s.retry_at) then
             local task,timeout
             local settled=now>=(e.settle_until or 0)
             local stuck=waiting_dhcp(e) and (e.dhcp_retries or 0)>=3
+            local renewing=stuck and now<(e.dhcp_reconnect_at or 0)
             local shared=ctx.outage.shared_outage or ctx.outage.operators[e.account.operator].outage
+            -- 排队等待重连时保留公网探测，不抢发降级登录。
+            local authReady=trusted and e.control and not s.auth_paused and not blackhole
+            local reason=e.link.reason
+            local repairLink=reason=='wait_link' or reason=='bssid_mismatch' or reason=='ssid_mismatch'
+                or reason=='ssid_status_unavailable' or reason=='bssid_status_unavailable'
             -- 两路恢复共用一个执行名额，扫描和退避均不阻塞另一路的探活、认证。
-            if e.wifi_recovery and not ctx.reloading and not e.wifi_pending and settled and (e.wifi or e.wifi_error) and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
-                and not e.member and e.link.ifindex>0 and Recovery.ready(e.wifi_recovery,now)
-                and (stuck or e.link.reason=='wait_link' or e.link.reason=='bssid_mismatch' or e.link.reason=='ssid_mismatch'
-                    or e.link.reason=='ssid_status_unavailable'
-                    or e.link.reason=='bssid_status_unavailable') then
+            if e.wifi_recovery and not ctx.reloading and not e.wifi_pending and settled and (e.wifi or e.wifi_error)
+                and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
+                and (blackhole or not e.member) and e.link.ifindex>0 and Recovery.ready(e.wifi_recovery,now)
+                and (blackhole or (stuck and not renewing) or repairLink) then
                 if Wifi.reloading() then
                     -- 轮询周期只有 40ms，持锁期间不必每轮都打开锁文件。
                     reloadState(ctx,now,true);s.retry_at=now+1
+                elseif blackhole and (s.online or e.member) then
+                    s.online=false;s.state='down';s.code='outlet_transport_failed'
+                    ctx.dirty=true
+                    ctx.event(s.id,s.code,'switch','warn')
                 else
                     task='wifi_recover';timeout=55;repairing=true
+                    e.recovering_dhcp=stuck
+                    if blackhole then
+                        -- 不让断链前发出的探活回执把正在重连的出口加回转发池。
+                        e.probing=nil;s.tasks.probe=nil;s.recover_hits=0;s.confirm=nil
+                        s.portal_unreachable_streak=0;s.fallback_login=nil;s.need_status=true
+                        ctx.event(s.id,'wifi_blackhole_recovery','system','warn')
+                    end
                 end
-            elseif trusted and e.control and not ctx.blocked and not s.auth_paused and not s.online
+            elseif authReady and not ctx.blocked and not cooling and not s.online
                 and (s.force or s.need_login or s.fallback_login) and not e.member and not ctx.writer and heavy<1
-                and now>=ctx.loginAfter and (not shared or s.force or s.fallback_login or not s.ever_online or (s.offline or 0)>=3) then
+                and now>=ctx.loginAfter and (not shared or s.force or s.fallback_login or not s.ever_online
+                    or s.code=='portal_uid_mismatch' or (s.offline or 0)>=3) then
                 if s.fallback_login then
                     s.fallback_login=nil;s.fallback_used=true
                     ctx.event(s.id,'portal_status_fallback','auth','warn')
                 end
                 task='login';timeout=ctx.g.status_timeout+ctx.g.auth_timeout+3
                 ctx.loginAfter=now+(shared and 30 or 3)
-            elseif trusted and e.control and s.need_status and statusCount<3 and not s.force and not s.auth_paused and not s.fallback_login then
+            elseif authReady and s.need_status and statusCount<3 and not s.force and not s.fallback_login then
                 task='status';timeout=ctx.g.status_timeout+1;s.need_status=nil
             -- 设备绑定错误交给 netifd 复核，不计入断开 STA 的升级次数。
-            elseif not shared and now>=(e.dhcp_settle_until or e.settle_until or 0) and not stuck
+            elseif not shared and now>=(e.dhcp_settle_until or e.settle_until or 0) and (not stuck or renewing)
                 and (e.link.reason=='wait_address' or e.link.reason=='device_mismatch') and heavy<1 and not ctx.writer then
                 if e.wifi_recovery and (ctx.reloading or Wifi.reloading()) then reloadState(ctx,now,true);s.retry_at=now+1
                 else task='recover';timeout=5;s.retry_at=now+30 end
@@ -430,8 +469,10 @@ local function workers(ctx,now)
                 elseif e.wifi_recovery and task=='status' then timeout=timeout+2 end
                 local t=State.ticket(s,task,math.ceil(now+timeout))
                 e.ticket=t;e.task=task
+                -- 查询只传用户名，完整凭据仅交给登录任务。
+                local account=task=='login' and e.account or task=='status' and {username=e.account.username} or nil
                 e.job=spawn({ticket=t,task=task,interface=e.name,link=e.link,outlet=e.outlet,
-                    config=ctx.g,dhcp_stuck=stuck,account=task=='login' and e.account or nil},timeout)
+                    config=ctx.g,dhcp_stuck=stuck,blackhole=blackhole,account=account},timeout)
                 if task=='status' then statusCount=statusCount+1
                 elseif task~='wifi_recover' then heavy=heavy+1 end
             end

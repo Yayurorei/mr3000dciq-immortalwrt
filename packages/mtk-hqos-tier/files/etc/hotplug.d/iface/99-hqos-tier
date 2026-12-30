@@ -1,0 +1,9 @@
+#!/bin/sh
+# 无线或 WAN 口 ifup 后若驱动重置了 qdma_txq4 归属，仅重新写回 q4，避免读清其余队列计数器。
+[ "$ACTION" = ifup ] || exit 0
+[ "$(uci -q get hqos_tier.main.enabled)" = 1 ] || exit 0
+[ -r /sys/kernel/debug/hnat/qdma_sch2 ] || exit 0
+nft list table inet hqos_tier >/dev/null 2>&1 || exit 0
+# 只在 q4 脱离 sch2 时触发一次完整重载，正常情况零写入开销。
+awk 'NR>1 && $1=="1" { for (i=4; i<=NF; i++) if ($i=="4") found=1 } END { exit(found ? 0 : 1) }' /sys/kernel/debug/hnat/qdma_sch2 && exit 0
+/usr/sbin/hqos-tier-ctl reload >/dev/null 2>&1

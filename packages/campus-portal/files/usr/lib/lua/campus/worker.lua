@@ -38,7 +38,8 @@ function M.execute(q)
     assert(dev~='' and q.link.device==dev and t.ifindex>0 and U.ifindex(dev)==t.ifindex,'identity_changed')
     if q.task=='wifi_recover' then
         assert(U.wireless(q.config),'invalid_task')
-        -- 关联、信道和退租顺序统一由重连函数管理，最后一刻复核 DHCP。
+        -- 黑洞出口仍有旧地址，不能用“已有地址”判定自愈；换了地址则丢弃旧任务。
+        if q.blackhole and not identity(q) then return {code='identity_changed',wifi_attempted=false} end
         return Wifi.reconnect(q,function() return address_ready(q) end)
     end
     if q.task=='recover' then
@@ -51,10 +52,10 @@ function M.execute(q)
     end
     local blocked=guard(q)
     if blocked then return blocked end
-    if q.task=='status' then return Portal.status(q.config,q.link.ip) end
+    if q.task=='status' then return Portal.status(q.config,q.link.ip,q.account) end
     assert(q.task=='login','invalid_task')
-    local page=Portal.load_config(q.config,q.link.ip)
-    if not page then return {kind="temporary",code="portal_config_failed",probes={}} end
+    local page,http=Portal.load_config(q.config,q.link.ip)
+    if not page then return {kind="temporary",code="portal_config_failed",http=http,probes={}} end
     blocked=guard(q)
     if blocked then return blocked end
     local argv,input,deadline=Portal.request(Portal.login(q.config,q.account,q.outlet,q.link.ip,page),q.link.ip,q.config.auth_timeout)

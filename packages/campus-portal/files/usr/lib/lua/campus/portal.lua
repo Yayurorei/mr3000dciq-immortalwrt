@@ -13,12 +13,15 @@ function M.load_config(config,ip)
     local url=endpoint(config,"page/loadConfig").."?callback=dr0001&wlan_user_ip="..encoded.."&jsVersion=4.5.2&lang=zh"
     local argv,input,deadline=M.request(url,ip,config.status_timeout)
     local r=require("campus.process").run(argv,input,deadline)
-    if r.code~=0 or M.response(r)~=200 then return end
+    local http=M.response(r)
+    if r.code~=0 or http~=200 then return nil,http end
     local body=U.decode(r.out:match("^%s*dr0001%s*%((%b{})%)%s*;?%s*$"))
     local d=body and body.data
     if body and tonumber(body.code)==1 and type(d)=="table" and tonumber(d.login_method)==1
         and tonumber(d.no_filter_accandpwd)==1 and type(d.program_index)=="string" and d.program_index~=""
         and type(d.page_index)=="string" and d.page_index~="" then return d end
+    -- 门户页面格式变化也会导致读取失败，保留 HTTP 状态以免误拆 STA。
+    return nil,http
 end
 
 function M.login(config,account,outlet,ip,page)
@@ -63,29 +66,35 @@ function M.parse(body)
 end
 function M.response(result)
     local status
-    for code in result.err:gmatch("HTTP/[%d%.]+%s+(%d%d%d)") do status=tonumber(code)end
+    for code in (result.err or ''):gmatch("HTTP/[%d%.]+%s+(%d%d%d)") do status=tonumber(code)end
     return status
 end
-function M.status_response(body,ip)
+function M.status_response(body,ip,account)
     local unknown={kind='unknown',code='portal_status_invalid'}
     if type(body)~='string'or #body>16384 then return unknown end
     body=body:gsub('^\239\187\191',''):match('^%s*(.-)%s*$')
-    local data=U.decode(body:match('^campusStatus%s*%(%s*(%b{})%s*%)%s*;?%s*$'))
+    local data=U.decode(body:match('^campusStatus%s*%(%s*(%b{})%s*%)%s*;?%s*$') or body:match('^%b{}$'))
     if not data then return unknown end
     if data.v46ip~=ip and data.v4ip~=ip then return {kind='unknown',code='portal_status_identity_mismatch'}end
     if (data.result==1 or data.result=='1')and type(data.uid)=='string'and data.uid~=''then
+        -- 只核对完整的“账号@运营商”。脱敏、无后缀或格式异常时沿用原判定。
+        local username=account and account.username
+        local prefix=data.uid:match('^([^@%s*]+)@[%w_.%-]+$')
+        if prefix and type(username)=='string' and username~='' and prefix:lower()~=username:lower() then
+            return {kind='offline',authenticated=false,code='portal_uid_mismatch'}
+        end
         return {kind='online',authenticated=true,code='portal_online'}
     elseif data.result==0 or data.result=='0'then
         return {kind='offline',authenticated=false,code='portal_offline'}
     end
     return unknown
 end
-function M.status(config,ip)
+function M.status(config,ip,account)
     local url=config.portal_status_url..(config.portal_status_url:find('?',1,true)and'&'or'?')..'callback=campusStatus&v='..math.floor(U.now()*100)
     local argv,input=M.request(url,ip,config.status_timeout)
     local at=U.now();local response=require('campus.process').run(argv,input,config.status_timeout)
     local result
-    if response.reason=='exited'and response.code==0 and M.response(response)==200 then result=M.status_response(response.out,ip)
+    if response.reason=='exited'and response.code==0 and M.response(response)==200 then result=M.status_response(response.out,ip,account)
     else result={kind='unknown',code=response.reason=='timeout'and'portal_status_timeout'or'portal_status_unreachable'}end
     result.attempt={source='portal_status',code=result.code,http=M.response(response),elapsed=U.now()-at}
     return result
