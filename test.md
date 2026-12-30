@@ -2,11 +2,68 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## 定向复验报告（2026-12-30 17:32，独立 Reviewer）
+
+- **总体结论**：**PASS（4/4 P1 + 4/4 P2 全部通过，0 个遗留阻塞项）**。仅针对本轮修复项定向复验，未重复测试前序已通过且未改动内容；当前可直接提交并进入 **T6 公开仓库 GitHub Actions 云编译实测**。
+- **P1 复验结果**：
+  - [x] **P1-1 (`hqos-tier-ctl`)：PASS** — `start_tier()` 已校验 `$HNAT/hook_toggle`（对照上游锁定 Commit 补丁 `999-zzz-5103`，stdout 精确输出 `enabled`/`disabled`），同步 `turboacc.config.fastpath_mh_bind_rate=5` 到 UCI 并向 `$HNAT/hnat_setting` 写入 `1 5`（WSL BusyBox root 实测 `0444` 节点 `[ -w ]` 为真）；`sh -n` / `busybox ash -n` 与双场景 Mock 实测均通过。
+  - [x] **P1-2 (`mtk-hqos-tier/Makefile`)：PASS** — `DEPENDS` 已改为 `+nftables-json +kmod-mediatek_hnat +flock`，已移除冲突的 `+mtkhqos_util`。
+  - [x] **P1-3 (`luci-app-natpierce/Makefile`)：PASS** — `Build/Prepare` 先解压到 `nat-bin` 再 `find` 定位拷贝 `natpierce`（WSL 实测带/不带 `./` 前缀归档均通过）；已补充纯离线 `postinst`（仅清 LuCI 缓存并 `HUP rpcd`，无联网动作，`sh -n` / `busybox ash -n` 通过）。
+  - [x] **P1-4 (`scripts/apply_custom.sh`)：PASS** — 冲突拦截正则已补入 `tc-tiny` 与 `luci-app-eqos`，WSL 实测 9 项冲突包全命中且不误伤 `*-mtk`/`nftables-json`/`ip-full`；`bash -n` 通过。
+- **P2 复验结果**：
+  - [x] **P2-1 (`qdma.sh`)：PASS** — 已加入 `[ "$max_rate" -ge 1 ] || max_rate=1` 下限保护并按 `[ "$min_rate" -gt 0 ]` 决定 `enabled`；WSL `busybox ash` 极低带宽（`1M @ 5%, min=1%, max=1%`）实测输出 `qdma_txq1 2 0 0 1 1 15 2` / `qdma_txq2 2 1 1 1 5 10 4`；`sh -n` / `busybox ash -n` 通过。
+  - [x] **P2-2 (`hqos-tier-ctl status` & `tunnel-hnat-bypass`)：PASS** — `status` 已改展示 `hook_toggle` 与 `qdma_sch2/3`；`tunnel-hnat-bypass` 已补 `+flock` 依赖及 `/var/lock/tunnel-hnat-bypass.lock` 串行锁，`sh -n` / `busybox ash -n` 通过。
+  - [x] **P2-3 (`config/mr3000dciq.config`)：PASS** — 已勾选 `CONFIG_PACKAGE_luci-i18n-base-zh-cn=y` 与 `CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y`。
+  - [x] **P2-4（文档、`LICENSE` 与 0 CRLF）：PASS** — `README.md` 与 `docs/architecture.md` 已统一为 `luci-app-natpierce`（`natpierce-pack` 残留为 0）；`packages/{campus-portal,luci-app-campus-portal}/LICENSE` 与 `multi-mt7981/LICENSE` 内容一致；本次全部 12 个涉及文件均为 **0 CRLF** 且带末尾 LF（全仓仅 `AGENTS.md` 仍为 CRLF）。
+
+## 集成验收审查报告（2026-12-30 17:16，独立 Reviewer）
+
+- **总体结论**：**有条件通过（0 个 P0 阻断项，4 个 P1 建议修后上云，4 个 P2 优化项）**。核心分区安全、32-bit `fwmark` 零冲突、4 级硬件 HQoS 逻辑与云编译流水线主干扎实，修复 3~4 处 P1 细节后可直接进入 **T6 公开仓库 GitHub Actions 云编译实测**。
+
+### 复用前序有效验收证据（遵守 `AGENTS.md` 第 2/11 条，未重复运行/下载）
+- [x] **前序 PASS-1**：`patches/010-filogic-hardware-eqos.patch` 针对锁定基座 `907179cbd514dc1eb4e23b9f31908fe651c57e62` 的 6 个上游文件正向应用与反向检查通过（前序 Codex Reviewer 实测）。
+- [x] **前序 PASS-2**：EasyTier `v2.7.2`、`luci-app-natpierce` `v26.8.22`、`natpierce-arm64` `v1.06` 三个官方归档 SHA256 与静态 AArch64 ELF 匹配（前序 Codex Reviewer 实测）。
+- [x] **前序 PASS-3**：`campus-portal` 与 `luci-app-campus-portal` 在 `E:\Code\auto_dual_portal\multi-mt7981`（`e49011f`）全绿验收（38/38 单测 + 前端静态 + 0 CRLF + fwmark 260/260 放行）；本轮仅核对集成配置、依赖及同步一致性。
+
+### 本轮 T1~T5 实测验收结果
+- [x] **T1 - DTS 与分区安全审计：PASS（0 P0）**
+  - 对照上游 `target/linux/mediatek/dts/mt7981b-jcg-q30-pro.dts` 及 `dts-ext/mt7981b-h3c-magic-nx30-pro-mtkuboot.dts`：本工程 `mt7981b-jcg-q30-pro-mtkuboot.dts` L2 直接 `#include "../dts/mt7981b-jcg-q30-pro.dts"`（原文件 L3 含 `/dts-v1/;`），经 `cpp` 展开后无重复头或语法冲突。
+  - `memory@40000000` 精确覆盖为 512 MiB (`0x20000000`)；`chosen` 已删 `bootargs-append` 与 `rootdisk`；`&spi_nand` 命中原 `spi_nand: flash@0` 并正确开启 `mediatek,nmbm`、`bmt-max-ratio = <1>`、`bmt-max-reserved-blocks = <64>`；`&ubi` 覆盖 `0x580000 / 0x6e80000`（`113152 KiB`，末端 `0x7400000` 距 NMBM 管理区 `0x7800000` 保留 4 MiB 缓冲）并 `/delete-node/ volumes;`；`Factory (0x180000, read-only)` 及 `bl2/u-boot-env/fip` 零破坏。
+  - `jcg_q30-pro-mtkuboot.mk`：`IMAGE_SIZE := 113152k` 字节对齐，`SUPPORTED_DEVICES` 覆盖 `jcg,q30` / `jcg,q30-pro` / `jcg,q30-pro-mtkuboot`，无 `kmod-mt7915e` 等冲突驱动；上游 `filogic-ext.mk` 结尾为 LF，注入无粘行风险；上游 `platform.sh` 正确命中默认 `nand_do_platform_check`/`nand_do_upgrade`（不误走 FIT 校验）；`02_network` 已补 `jcg,q30-pro-mtkuboot`；`wifi-dats` `l1profile.dat` 按 `MT7981` 固定 `EEPROM_offset=0x0`，无 `board_name` 遗漏。
+- [x] **T2 - 32-bit `fwmark` 位域零冲突与 nftables 语法审计：PASS（全绿实测）**
+  - 位掩码与优先级链路：`tunnel_hnat_bypass` (`-160`, `| 0x80`) → `eqos` (`-150`, `& 0x80 == 0` 后写 `qid 5..30 / 36..61`) → `campus_portal` (`-145`, 仅读写 `0xff000000`) → `hqos_tier` (`-140`, 跳过 `0x80` 与 `0x3f != 0` 后写 `qid 1..4 / 32..35`)。64-QDMA 队列零重叠（`qid0` 默认、`qid63` PPD、`qid31/62` 空闲）。
+  - WSL2 内核实测：`busybox ash` 渲染 `hqos_tier` 与 `tunnel_hnat_bypass`（含无 CIDR 与双栈 CIDR）经 `nft -c -f` 语法校验通过，空列表不生成非法空集合 `{}`；实载内核后 `nft -j list table` 经 `campus-portal` 同款 `preserves()` 审计：`hqos_tier` **30/30 PASS**、`tunnel_hnat_bypass` **32/32 PASS**、`eqos` **2/2 PASS**。
+- [x] **T3 - 4 级硬件 HQoS 与旁路脚本质量审查：PASS（含 P1-1、P2-1、P2-2）**
+  - WSL `sh -n`（dash）与 `busybox ash -n` 对全量 9 个路由器端 POSIX 脚本检查 **9/9 PASS**。
+  - `qdma_plan` 实测渲染默认 `50/500M @ 92%`：`qdma_sch2 1 wrr 46000`、`qdma_sch3 1 wrr 460000`、`qdma_txq1..4` 与 `qdma_txq32..35` 参数全部合法；具备先 `nft -c -f` 预检、跨 `eqos` 共享 `flock` 锁、幂等 `destroy table`、停用归还 EQoS 调度器及 `hotplug.d/net`（`$ACTION`/`$INTERFACE` + stopped 哨兵）保护。
+- [x] **T4 - 包定义、config 冲突与 APK 兼容性审查：PASS（含 P1-2、P1-3、P2-3）**
+  - 6 个包 `PKG_VERSION` 全部符合 APK 规范（`campus-portal` / `luci-app-campus-portal` 在 `CONFIG_USE_APK=y` 自动转 `2.2.0_p7981-r1`）。
+  - 上游核实：`include/download.mk` 原生支持 `PKG_SOURCE_URL_FILE`；`include/unpack.mk` 解压路径与 `luci-app-natpierce@v26.8.22` 目录树一致；`scripts/package-metadata.pl` L182-200 证实 `hnat-detect` 的 `+ip` 在 `ip-full=y` 时不会拉入 `ip-tiny`；`firewall4` 上游已直连 `+kmod-nft-fullcone +nftables-json`；`flock` 及 25.12 feeds 中的 `luci-theme-argon`、`luci-app-upnp`、`tailscale` 均存在。
+  - `mr3000dciq.config` 单机型拼写正确，无 `kmod-sched-cake`/`kmod-ifb`/`tc-full`/`luci-app-eqos`/`luci-app-turboacc`/`kmod-mt7915e`/`ip-tiny`/`nftables-nojson` 冲突；`99-mr3000dciq-init` 已关闭 `flow_offloading*=0` 并禁用 `mtkhqos`；`campus-portal` 两包业务文件与 `E:\Code\auto_dual_portal\multi-mt7981` **0 字节差异**，依赖齐全。
+- [x] **T5 - 脚本与 GitHub Actions CI 流水线审计：PASS（含 P1-4、P2-4）**
+  - WSL `python3 yaml.safe_load` 校验 `.github/workflows/build-mr3000dciq.yml` **PASS**；WSL `bash -n` 校验 `scripts/*.sh` **5/5 PASS**。
+  - 磁盘清理（`>= 45 GiB` 硬校验）、锁定 Commit 一致性、权限最小化、缓存键策略、`collect_artifacts.sh` 镜像与 APK 命名模式（对照上游 `include/package-pack.mk` `$(1)-$(VERSION).apk`）均一致。
+  - 全仓库 CRLF 扫描：所有构建脚本、patch、Makefile、DTS、config、init.d/hotplug/uci-defaults、workflow 均为 **0 CRLF**（仅 `AGENTS.md` 存在 CRLF 且缺末尾 LF）；核心文件中文注释完整清晰。
+
+### 问题清单（按严重度排序）
+
+- **P0（阻断项）**：无。
+- **P1（建议进入 T6 云编译前修复）**：
+  1. **P1-1 (`packages/mtk-hqos-tier/files/usr/sbin/hqos-tier-ctl#L20-L26`)**：与 `turboacc` 同步不完整。仅校验了 `turboacc.config.fastpath == mediatek_hnat` 与 fw4 流卸载，但未同步/校验 `fastpath_mh_bind_rate=5`（架构文档 §4 要求同步，若保留配置升级或用户重置 TurboACC 会回退为 `30`）及内核 `hook_toggle` 状态。
+  2. **P1-2 (`packages/mtk-hqos-tier/Makefile#L14`)**：依赖声明偏差。`DEPENDS:=+nftables-json +mtkhqos_util +flock` 漏写了实际必需的 `+kmod-mediatek_hnat`，却依赖了本包从未调用且在 `99-mr3000dciq-init#L3` 必须强行 `disable` 的 `+mtkhqos_util`（独立安装 `.apk` 时会拉入冲突的 16 队列初始化服务）。建议改为 `+nftables-json +kmod-mediatek_hnat +flock`。
+  3. **P1-3 (`packages/luci-app-natpierce/Makefile#L42`)**：离线二进制解压对归档成员前缀敏感。`tar -xzf $(DL_DIR)/$(NAT_ARCHIVE) -C $(PKG_BUILD_DIR) natpierce` 显式按成员名 `natpierce` 提取；若归档内条目为 `./natpierce`（上游 `upgrade.sh` 用无过滤 `tar -xzvf` 兼容两种形式），GNU tar 会在云编译 `Build/Prepare` 阶段报 `Not found in archive`。建议解压到临时子目录后再定位拷贝 `natpierce`（或确认成员名确无 `./` 前缀）。
+  4. **P1-4 (`scripts/apply_custom.sh#L55`)**：防冲突白名单正则仅拦截了 `tc-full`，未包含 `tc-tiny` 与 `luci-app-eqos`（`mr3000dciq.config#L176` 已禁用 `luci-app-eqos`），建议补入正则防后续回归。
+- **P2（可顺手优化，不阻断 T6）**：
+  1. **P2-1 (`packages/mtk-hqos-tier/files/usr/lib/hqos-tier/qdma.sh#L25-L28`)**：极低带宽配置（如 `upload=1, percent=5, min=1`）下 `total * min / 100` 整除为 `0` 时仍设置 `min_en=1`，建议按换算后 `min_rate > 0` 决定 `enabled` 并对 `max_rate` 做 `>= 1` 下限保护。
+  2. **P2-2 (`packages/mtk-hqos-tier/files/usr/sbin/hqos-tier-ctl#L48` & `packages/tunnel-hnat-bypass/files/usr/sbin/tunnel-hnat-bypass#L66`)**：`hqos-tier-ctl status` 读取 `qos_toggle` 在上游 `mtk_hnat` 会返回空串（建议改以 `qdma_sch2/3` 为主展示状态）；`tunnel-hnat-bypass` 并发触发（`firewall reload` + `hotplug.d/net`）建议增加 `flock` 串行化。
+  3. **P2-3 (`config/mr3000dciq.config#L136-L162` & `packages/luci-app-natpierce/Makefile`)**：未显式勾选 `CONFIG_PACKAGE_luci-i18n-base-zh-cn=y` / `luci-i18n-firewall-zh-cn=y`；`luci-app-natpierce` 若作为独立 `.apk` 后装，建议补充仅清 `/tmp/luci-*` 缓存、不联网下载的 `postinst`。
+  4. **P2-4（文档/快照小漂移）**：`README.md#L12` 与 `docs/architecture.md#L62` 仍写 `packages/natpierce-pack`（实际目录为 `packages/luci-app-natpierce`）；`packages/{campus-portal,luci-app-campus-portal}` 缺源仓库 `LICENSE`（重跑 `scripts/sync_campus_portal.sh` 即可对齐）；`AGENTS.md` 存在 CRLF 且缺末尾换行。
+
 ## 待验收测试清单（2026-12-30 16:35）
 
-- [ ] **T1 - DTS 与分区校验**：验证 `jcg_q30-pro-mtkuboot` 补丁语法、`mediatek,nmbm`、`bmt-max-reserved-blocks = <64>`、`Factory` 只读偏移 `0x180000`、`ubi` 偏移/大小 `0x580000 / 0x6e80000`、`IMAGE_SIZE = 113152k` 及 `SUPPORTED_DEVICES` 覆盖 `jcg,q30`。
-- [ ] **T2 - 32-bit `fwmark` 位域零冲突审计**：验证 `mtk-hqos-tier`、`tunnel-hnat-bypass` 与 `campus-portal` 所有 nftables 规则均严格保留高字节 `0xff000000` 且互不覆盖低字节 `0x80` / `0x3f`。
-- [ ] **T3 - 4 级硬件 HQoS 脚本与配置审计**：验证 `qdma_sch2/3`（92% 整形）、`qdma_txq1..4` / `qdma_txq32..35` 参数合法性、shell 语法检查与启停幂等性。
-- [ ] **T4 - 自定义包 Makefile 与离线二进制打包校验**：验证 `easytier`、`natpierce-pack`、`mtk-hqos-tier`、`tunnel-hnat-bypass`、`campus-portal`、`luci-app-campus-portal` 的依赖、无 `sch_cake`/`ifb`/通用 `luci-app-turboacc` 冲突及下载 URL 有效性。
-- [ ] **T5 - 编译配置与 CI Workflow 校验**：验证 `mr3000dciq.config`、`scripts/build.sh` 与 `.github/workflows/build-mr3000dciq.yml` YAML 合法性、磁盘清理、锁定 Commit 检出及产物收集路径。
+- [x] **T1 - DTS 与分区校验**：验证 `jcg_q30-pro-mtkuboot` 补丁语法、`mediatek,nmbm`、`bmt-max-reserved-blocks = <64>`、`Factory` 只读偏移 `0x180000`、`ubi` 偏移/大小 `0x580000 / 0x6e80000`、`IMAGE_SIZE = 113152k` 及 `SUPPORTED_DEVICES` 覆盖 `jcg,q30`。
+- [x] **T2 - 32-bit `fwmark` 位域零冲突审计**：验证 `mtk-hqos-tier`、`tunnel-hnat-bypass` 与 `campus-portal` 所有 nftables 规则均严格保留高字节 `0xff000000` 且互不覆盖低字节 `0x80` / `0x3f`。
+- [x] **T3 - 4 级硬件 HQoS 脚本与配置审计**：验证 `qdma_sch2/3`（92% 整形）、`qdma_txq1..4` / `qdma_txq32..35` 参数合法性、shell 语法检查与启停幂等性。
+- [x] **T4 - 自定义包 Makefile 与离线二进制打包校验**：验证 `easytier`、`luci-app-natpierce`、`mtk-hqos-tier`、`tunnel-hnat-bypass`、`campus-portal`、`luci-app-campus-portal` 的依赖、无 `sch_cake`/`ifb`/通用 `luci-app-turboacc` 冲突及下载 URL 有效性。
+- [x] **T5 - 编译配置与 CI Workflow 校验**：验证 `mr3000dciq.config`、`scripts/build.sh` 与 `.github/workflows/build-mr3000dciq.yml` YAML 合法性、磁盘清理、锁定 Commit 检出及产物收集路径。
 - [ ] **T6 - 公开仓库 GitHub Actions 云编译实测**：推送公开仓库触发云编译，验证零报错产出 `sysupgrade.bin`、`factory.bin` 及 `.apk`。

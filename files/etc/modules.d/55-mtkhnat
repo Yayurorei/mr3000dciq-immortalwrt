@@ -1,0 +1,3 @@
+# 锁定版 kmod-mediatek_hnat 没有 AUTOLOAD。让启动阶段的 kmodloader
+# 在 hnat-detect、TurboACC 和分层调度服务之前加载驱动。
+mtkhnat

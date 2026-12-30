@@ -1,0 +1,16 @@
+#!/usr/bin/lua
+local json=require("campus.json")
+local U=require("campus.util")
+local R=require("campus.rpc")
+if arg[1]=="list" then
+    print(json.encode({
+        status={},config={},plan={config="x"},stage={config="x"},
+        scan={radio="x"},relogin={outlet="x"},diagnostics={}
+    }))
+elseif arg[1]=="call" then
+    local input=io.read(65537) or ""
+    local args=#input<=65536 and U.decode(input) or nil
+    if not args then print(json.encode({error="invalid_config"}));os.exit(0)end
+    local ok,result=pcall(R.execute,arg[2],args)
+    print(json.encode(ok and result or {error=R.safe_error(result)}))
+else os.exit(1)end

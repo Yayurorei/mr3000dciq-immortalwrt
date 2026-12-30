@@ -1,0 +1,44 @@
+# 带宽单位为 Mbit/s。按实测速率的 92% 整形，让排队发生在路由器。
+config global 'main'
+	option enabled '1'
+	option lan 'br-lan'
+	option download '500'
+	option upload '50'
+	option percent '92'
+	# 下载机优先归入 L4，可填写 IPv4、IPv6 或网段。
+	# list low_ip '192.168.1.200'
+	# 额外的游戏 UDP 端口，逐个添加。
+	# list game_port '27015'
+
+# min、max 是整形后带宽的百分比。每个方向的保底之和不能超过 100。
+config tier 'l1'
+	option min_up '15'
+	option min_down '15'
+	option max_up '100'
+	option max_down '100'
+	option weight '15'
+	option resv '2'
+
+config tier 'l2'
+	option min_up '25'
+	option min_down '35'
+	option max_up '100'
+	option max_down '100'
+	option weight '10'
+	option resv '4'
+
+config tier 'l3'
+	option min_up '0'
+	option min_down '0'
+	option max_up '90'
+	option max_down '90'
+	option weight '4'
+	option resv '4'
+
+config tier 'l4'
+	option min_up '0'
+	option min_down '0'
+	option max_up '80'
+	option max_down '80'
+	option weight '1'
+	option resv '4'

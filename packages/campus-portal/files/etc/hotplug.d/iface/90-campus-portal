@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$INTERFACE" in cp_*) ;; *) exit 0 ;; esac
+[ -d /var/run/campus-portal ] || exit 0
+case "$ACTION" in ifdown|ifup|ifupdate) printf '%s\n' "$ACTION" > /var/run/campus-portal/event ;; esac
+case "$ACTION" in ifdown|ifup) printf '%s\n' "$ACTION" > "/var/run/campus-portal/wifi-$INTERFACE" ;; esac

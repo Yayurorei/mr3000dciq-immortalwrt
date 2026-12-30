@@ -1,0 +1,25 @@
+#!/bin/sh
+# 升级会重建 rc.d。保留工具本身，禁止它按 16 队列重置分层服务。
+/etc/init.d/mtkhqos disable || exit 1
+# 只在首次启动写入基线，升级保留用户已调整的设置。
+[ "$(uci -q get 'system.@system[0].mr3000dciq_initialized')" = 1 ] && exit 0
+
+# TurboACC 接管 PPE，不能同时打开 fw4 的两种流卸载。
+uci -q batch <<'EOF' || exit 1
+set system.@system[0].hostname='MR3000D-CIq'
+set system.@system[0].zonename='Asia/Shanghai'
+set system.@system[0].timezone='CST-8'
+set turboacc.config=turboacc
+set turboacc.config.fastpath='mediatek_hnat'
+set turboacc.config.fastpath_mh_bind_rate='5'
+set turboacc.config.fastpath_mh_update_nfct='1'
+set turboacc.config.tcpcca='bbr'
+set firewall.@defaults[0].fullcone='1'
+set firewall.@defaults[0].flow_offloading='0'
+set firewall.@defaults[0].flow_offloading_hw='0'
+commit firewall
+commit turboacc
+commit system
+EOF
+
+uci set 'system.@system[0].mr3000dciq_initialized=1' && uci commit system

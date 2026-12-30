@@ -1,0 +1,36 @@
+{
+  "luci-app-campus-portal": {
+    "description": "Configure campus Portal",
+    "read": {
+      "ubus": {
+        "campus-portal": [
+          "status",
+          "config",
+          "diagnostics",
+          "scan",
+          "plan"
+        ]
+      },
+      "uci": [
+        "campus_portal",
+        "network",
+        "firewall",
+        "wireless"
+      ]
+    },
+    "write": {
+      "ubus": {
+        "campus-portal": [
+          "stage",
+          "relogin"
+        ]
+      },
+      "uci": [
+        "campus_portal",
+        "network",
+        "firewall",
+        "wireless"
+      ]
+    }
+  }
+}

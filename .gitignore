@@ -1,0 +1,5 @@
+# 本地构建树、编译日志和收集好的固件
+/build/
+/artifacts/
+/.artifacts.*/
+/build.log

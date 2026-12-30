@@ -60,7 +60,7 @@ bits 5..0   (0x0000003f) : MTK 64-QDMA 硬件队列 QID (0..63)
 
 - **Tailscale**：使用 ImmortalWrt 25.12 原生 `tailscale` 包。
 - **EasyTier**：`packages/easytier` 直接打包官方 `v2.7.2` `easytier-linux-aarch64-v2.7.2.zip` 静态二进制（免编译 Rust 工具链，节省 45 分钟云编译时间）。
-- **皎月连（Natpierce）**：`packages/natpierce-pack` 基于 `natpierce/luci-app-natpierce` `v26.8.22` + 离线内置 `v1.06` `natpierce-arm64-v1.06.tar.gz` 二进制，无需开机联网拉取脚本即可离线启动。
+- **皎月连（Natpierce）**：`packages/luci-app-natpierce` 基于 `natpierce/luci-app-natpierce` `v26.8.22` + 离线内置 `v1.06` `natpierce-arm64-v1.06.tar.gz` 二进制，无需开机联网拉取脚本即可离线启动。
 - **HNAT 旁路（`packages/tunnel-hnat-bypass`）**：部署独立 `inet tunnel_hnat_bypass` nftables 表（严格遵守高字节保留规范），在 `prerouting`/`forward`/`output` 阶段对虚拟网卡（`tailscale*`、`easytier*`、`tun*`、`natpierce*`）流量置位 `meta mark set meta mark | 0x80`，防止 HNAT 误卸载虚拟隧道流量造成断流。
 
 ## 6. 校园网双模多拨（`multi-mt7981`）集成规范

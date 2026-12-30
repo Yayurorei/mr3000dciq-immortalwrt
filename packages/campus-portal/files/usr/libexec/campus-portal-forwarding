@@ -1,0 +1,10 @@
+#!/usr/bin/lua
+-- Hotplug may request a fresh observation. Only the daemon admits members.
+local action=arg[1]
+if action=='cleanup' then
+    assert(require('campus.commit').cleanup())
+elseif action=='verify' then
+    assert(require('campus.audit').run())
+elseif action=='connected' or action=='disconnected' or action=='initialize' then
+    require('campus.util').write('/var/run/campus-portal/event','network')
+else os.exit(2) end

@@ -1,0 +1,10 @@
+# 只允许末尾通配符。指定网段时，接口与隧道侧地址必须同时匹配。
+config bypass 'main'
+	option enabled '1'
+	list interface 'tailscale*'
+	list interface 'easytier*'
+	list interface 'natpierce*'
+	list interface 'tun*'
+	# list interface 'wg0'
+	# list cidr '100.64.0.0/10'
+	# list cidr 'fd7a:115c:a1e0::/48'

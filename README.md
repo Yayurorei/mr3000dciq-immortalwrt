@@ -10,7 +10,7 @@
   - `mtk-hqos-tier`：MT7981B 64-QDMA 4 级硬件分层流控组件（纯 `nftables` + 硬件队列调度）。
   - `tunnel-hnat-bypass`：内网穿透（Tailscale / EasyTier / 皎月连）HNAT 旁路策略与防冲突组件。
   - `easytier`：EasyTier `aarch64` 静态二进制打包与 `procd` 服务组件。
-  - `natpierce-pack`：皎月连 `luci-app-natpierce` 及离线 `arm64` 二进制内置打包组件。
+  - `luci-app-natpierce`：皎月连 `luci-app-natpierce` 及离线 `arm64` 二进制内置打包组件。
   - `campus-portal` / `luci-app-campus-portal`：同步自 `E:\Code\auto_dual_portal\multi-mt7981` 的双模校园网多拨插件（无 CAKE，适配 MT7981B 原生硬件加速与 HQoS）。
 - `files/`：固件 rootfs 覆盖配置（首次启动初始化 `uci-defaults`、Sysctl 优化等）。
 - `scripts/`：补丁应用、包同步、配置生成与本地构建脚本。

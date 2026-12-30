@@ -1,0 +1,15 @@
+{
+  "admin/services/campus_portal": {
+    "title": "校园网多拨",
+    "order": 45,
+    "action": {
+      "type": "view",
+      "path": "campus-portal/overview-v25"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-campus-portal"
+      ]
+    }
+  }
+}

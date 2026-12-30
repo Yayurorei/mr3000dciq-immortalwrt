@@ -1,0 +1,71 @@
+#!/bin/sh
+set -f
+. /lib/functions.sh
+stopped=/var/run/tunnel-hnat-bypass.stopped
+
+remove_table() {
+	nft destroy table inet tunnel_hnat_bypass
+}
+
+# 只置 bit7。QID、Tailscale 路由位和 campus 出口标记全部原样保留。
+emit_rules() {
+	local iface cidr family match
+	for iface in $interfaces; do
+		match="$1 \"$iface\""
+		if [ -z "$cidrs" ]; then
+			echo "$match counter meta mark set meta mark | 0x80"
+		else
+			for cidr in $cidrs; do
+				case "$cidr" in *:*) family=ip6 ;; *) family=ip ;; esac
+				echo "$match $family $2 $cidr counter meta mark set meta mark | 0x80"
+			done
+		fi
+	done
+}
+
+render() {
+	echo 'destroy table inet tunnel_hnat_bypass'
+	echo 'table inet tunnel_hnat_bypass {'
+	# 入站只看 iif，出站只看 oif。优先于 EQoS 和四级分类。
+	echo 'chain prerouting { type filter hook prerouting priority -160; policy accept;'
+	emit_rules iifname saddr
+	echo '}'
+	echo 'chain forward { type filter hook forward priority -160; policy accept;'
+	emit_rules iifname saddr
+	emit_rules oifname daddr
+	echo '}'
+	echo 'chain output { type filter hook output priority -160; policy accept;'
+	emit_rules oifname daddr
+	echo '}'
+	echo '}'
+}
+
+# 防火墙重载与网卡热插拔可能并发触发，使用文件锁串行更新 nftables 表。
+exec 9>/var/lock/tunnel-hnat-bypass.lock
+flock -x 9 || exit 1
+
+case "$1" in
+	stop) touch "$stopped"; remove_table; exit $? ;;
+	apply) rm -f "$stopped" ;;
+	hotplug) [ ! -e "$stopped" ] || exit 0 ;;
+	*) exit 2 ;;
+esac
+config_load tunnel_bypass || exit 1
+config_get_bool enabled main enabled 1
+[ "$enabled" = 1 ] || { remove_table; exit $?; }
+config_get interfaces main interface
+config_get cidrs main cidr
+matched=0
+for iface in $interfaces; do
+	prefix="${iface%\*}"
+	case "$prefix" in ''|*[!a-zA-Z0-9_.:-]*) echo "无效接口 $iface" >&2; exit 1 ;; esac
+	case "$2" in $iface) matched=1 ;; esac
+done
+for cidr in $cidrs; do
+	case "$cidr" in *[!a-fA-F0-9:./]*) echo "无效网段 $cidr" >&2; exit 1 ;; esac
+done
+if [ "$1" = hotplug ]; then
+	[ "$matched" = 1 ] || exit 0
+	nft list table inet tunnel_hnat_bypass >/dev/null 2>&1 && exit 0
+fi
+render | nft -f -

@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# 规则按接口名匹配，无须等待虚拟网卡出现。
+START=21
+STOP=09
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/tunnel-hnat-bypass apply
+}
+reload_service() {
+	start_service
+}
+stop_service() {
+	/usr/sbin/tunnel-hnat-bypass stop
+}
+service_triggers() {
+	procd_add_reload_trigger tunnel_bypass firewall
+}

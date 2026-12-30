@@ -1,0 +1,7 @@
+#!/bin/sh
+# TUN 设备不一定由 netifd 管理。仅在匹配网卡出现且表丢失时重建。
+if [ "$ACTION" = add ] && [ -n "$INTERFACE" ] &&
+	/etc/init.d/tunnel-hnat-bypass enabled &&
+	[ ! -e /var/run/tunnel-hnat-bypass.stopped ]; then
+	/usr/sbin/tunnel-hnat-bypass hotplug "$INTERFACE"
+fi

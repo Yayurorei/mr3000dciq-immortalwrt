@@ -1,0 +1,9 @@
+# 配好私有网络再启用。指定 config_file 后仅使用该 TOML。
+config easytier 'main'
+	option enabled '0'
+	option config_file ''
+	option network_name ''
+	option network_secret ''
+	# 留空时使用 DHCP。固定地址示例为 10.144.144.2。
+	option ipv4 ''
+	# list peer 'tcp://example.org:11010'
