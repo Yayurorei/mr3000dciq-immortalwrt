@@ -10,6 +10,7 @@ local Status=require('campus.status')
 local Outage=require('campus.outage')
 local Wifi=require('campus.wifi')
 local Recovery=require('campus.recovery')
+local Hnat=require('campus.hnat')
 local M={}
 local root='/var/run/campus-portal/'
 local function consume(file)
@@ -54,15 +55,34 @@ local function link(bus,e,initial,now)
     else l.valid=true end
     return l
 end
-local function sample(e,now)
+local function sample(e,now,hw)
     local prev=e.sample
-    e.sample={at=now,idx=e.link.ifindex}
+    local idx=e.link and e.link.ifindex
+    e.sample={at=now,idx=idx}
     for _,dir in ipairs({'rx','tx'}) do
         local bytes=tonumber(U.read('/sys/class/net/'..e.device..'/statistics/'..dir..'_bytes',48))
         e.sample[dir]=bytes
-        if prev and prev.idx==e.link.ifindex and prev[dir] and bytes and now>prev.at then
-            e[dir]=math.max(0,bytes-prev[dir])*8e-6/(now-prev.at)
-        else e[dir]=0 end
+        local sw=0
+        if prev and prev.idx==idx and prev[dir] and bytes and now>prev.at then
+            sw=math.max(0,bytes-prev[dir])*8e-6/(now-prev.at)
+        end
+        -- 软硬件计数可能重叠，收发分别取较大值，避免重复计入。
+        e[dir]=math.max(sw,hw and hw[dir] or 0)
+    end
+end
+function M.sample_traffic(ctx,now)
+    -- 所有出口共用一次硬件流表采样，硬件基线保存在守护进程上下文中。
+    local ip_map={}
+    for _,e in ipairs(ctx.entries) do
+        local l=e.link
+        if l and (l.ifindex or 0)>0 and U.ip(l.ip) and l.ip~='0.0.0.0' then
+            ip_map[l.ip]=e
+        end
+    end
+    local rates
+    rates,ctx.hnat_sample=Hnat.sample_traffic(ctx.hnat_sample,ip_map,now)
+    for _,e in ipairs(ctx.entries) do
+        sample(e,now,e.link and ip_map[e.link.ip]==e and rates[e])
     end
 end
 local function spawn(q,timeout)
@@ -606,8 +626,8 @@ function M.run()
                 end
             end
             if now>=nextSample then
-                for _,e in ipairs(ctx.entries) do sample(e,now) end
-                nextSample=now+10
+                M.sample_traffic(ctx,now)
+                nextSample=now+3
             end
             for job,callback in pairs(ctx.routes) do
                 local r=P.poll(job)

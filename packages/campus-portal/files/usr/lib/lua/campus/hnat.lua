@@ -2,12 +2,70 @@
 local U=require('campus.util')
 local M={}
 local root='/sys/kernel/debug/hnat/'
+M.all_entry_path=root..'all_entry'
 local hook=root..'hook_toggle'
 local pending_restore='/var/run/campus-portal/hnat-pending-restore'
 -- 上游 mtk_hnat 读取 qos_toggle 仅打印内核日志返回空串，优先按 QDMA 调度器 EN 列判定 HQoS。
 local sch_files={'qdma_sch2','qdma_sch3','qdma_sch0','qdma_sch1'}
 -- 写 0 与写回 1 之间留出短延时等待硬件表排空；可由测试替换以加速。
 M.flush_delay_ns=200000000
+
+-- 保留 NAT 前后的完整地址和端口，同一个 PPE 槽位换流后不能沿用旧计数。
+local tuple_pattern='|(SIP=([%d.]+)%(sp=%d+%)%->DIP=([%d.]+)%(dp=%d+%)'
+    ..'=>NSIP=([%d.]+)%(sp=%d+%)%->NDIP=([%d.]+)%(dp=%d+%))'
+local function read_traffic(file,prev,ip_map,now)
+    local current={at=now,flows={},ips={}}
+    for ip in pairs(ip_map) do current.ips[ip]=true end
+    local rates={}
+    local dt=prev and now-prev.at or 0
+    local function account(ip,dir,key,bytes,state)
+        local outlet=ip_map[ip]
+        if not outlet then return end
+        current.flows[key]=bytes
+        local rate=rates[outlet]
+        if not rate then rate={rx=0,tx=0};rates[outlet]=rate end
+        -- 启动、时钟回退或出口刚换 IP 时，只记录基线。
+        if dt<=0 or not prev.ips[ip] then return end
+        local old=prev.flows[key]
+        if old and bytes>=old then
+            -- 已知流即使刚转为 FIN 或 UNBIND，也要计入最后一段流量。
+            rate[dir]=rate[dir]+(bytes-old)
+        elseif state=='BIND' then
+            -- 新流或计数器回绕时仅接纳已绑定的流，忽略残留表项。
+            rate[dir]=rate[dir]+bytes
+        end
+    end
+    for line in file:lines() do
+        local bytes=tonumber(line:match('^%s*bytes=(%d+)|'))
+        local ppe,index,state=line:match('|ppe=(%d+)|index=(%d+)|state=(%u+)|')
+        local tuple,sip,dip,nsip,ndip=line:match(tuple_pattern)
+        if bytes and ppe and tuple then
+            local key=ppe..':'..index..':'..tuple
+            if dip~=ndip then account(dip,'rx',key,bytes,state) end
+            if sip~=nsip then account(nsip,'tx',key,bytes,state) end
+        end
+    end
+    -- 各流独立求增量，已老化出表的流不会抵消其他流的增长。
+    if dt>0 then
+        for _,rate in pairs(rates) do
+            rate.rx=rate.rx*8e-6/dt
+            rate.tx=rate.tx*8e-6/dt
+        end
+    end
+    return rates,current
+end
+
+-- ip_map 将当前出口 IP 映射到出口对象。只读累计流表，整轮读取失败就丢弃基线。
+function M.sample_traffic(prev,ip_map,now)
+    if not next(ip_map) then return {},nil end
+    local file=io.open(M.all_entry_path,'r')
+    if not file then return {},nil end
+    local ok,rates,current=pcall(read_traffic,file,prev,ip_map,now)
+    file:close()
+    if not ok then return {},nil end
+    return rates,current
+end
+
 local function enabled(path)
     local value=(U.read(path,512) or ''):lower()
     if value:find('disabled',1,true) then return false end
