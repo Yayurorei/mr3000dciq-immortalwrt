@@ -1,5 +1,11 @@
 /* campus-portal 2.2.0-mt7981，适配 LuCI 明暗主题。 */
 
+#view:has(> .cp-app) {
+	width: 100%;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
 .cp-app {
 	--cp-bg-subtle: color-mix(in srgb, currentColor 2.8%, transparent);
 	--cp-bg-hover: color-mix(in srgb, currentColor 5.2%, transparent);
@@ -20,7 +26,9 @@
 	--cp-radius-pill: 999px;
 	--cp-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+	width: 100%;
 	max-width: 1120px;
+	box-sizing: border-box;
 	margin: 0 auto;
 	padding-bottom: 16px;
 	font-size: 13px;
@@ -338,6 +346,7 @@
 	background: var(--cp-accent);
 }
 
+.cp-pane { width: 100%; box-sizing: border-box; }
 .cp-pane[hidden] { display: none; }
 
 /* Conditional Alert Banners */
@@ -818,7 +827,8 @@
 /* 队列表在卡片内横向滚动，避免数字框和 IPv6 地址撑宽整个页面。 */
 .cp-hqos .cp-form,
 .cp-hqos .cp-field-ctrl,
-.cp-hqos .cp-field-inline > input { min-width: 0; }
+.cp-hqos .cp-field-inline > input,
+.cp-hqos .cp-field-inline > select { min-width: 0; }
 .cp-hqos-line {
 	display: flex;
 	align-items: center;
@@ -826,6 +836,34 @@
 	gap: 8px 12px;
 }
 .cp-hqos .cp-hqos-line > input { flex: 1 1 130px; min-width: 100px; }
+.cp-hqos-caps {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.cp-hqos-cap-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--cp-border);
+	border-radius: var(--cp-radius-md);
+	background: var(--cp-bg-subtle);
+}
+.cp-hqos-cap-name {
+	min-width: 150px;
+	font-weight: 500;
+}
+.cp-hqos-cap-pair {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.cp-hqos-cap-pair input[type="number"] {
+	width: 92px;
+	max-width: 92px;
+}
 .cp-hqos .cp-table td { white-space: nowrap; }
 .cp-hqos .cp-table input[type="number"] { min-width: 74px; max-width: 94px; }
 .cp-hqos .cp-chip { max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }

@@ -37,14 +37,47 @@ function validAddress(value) {
 	catch (err) { return false; }
 }
 
-// 三个列表共享添加、回车和删除交互，输入未点添加时也会在应用前校验。
-function chips(main, key, readonly) {
+// 三个列表共享添加、回车和删除交互。地址列表支持局域网在线 IP 下拉框 + 手动输入兜底。
+function chips(main, key, readonly, useDropdown) {
 	var ports = key === 'game_port';
 	var values = main[key] = UI.array(main[key]).map(String);
 	var list = E('div', { 'class': 'cp-chips' });
 	var error = E('div', { 'class': 'cp-field-error', role: 'alert' });
 	var input = UI.textInput('', { 'class': 'cp-mono', disabled: readonly ? '' : null,
 		placeholder: ports ? '单个 UDP 端口，例如 27015' : 'IPv4、IPv6 或 CIDR 网段' });
+	var select = null;
+	if (useDropdown) {
+		select = UI.select('', [['', '请选择局域网设备 IP'], ['__custom__', '手动输入 IP / 网段…']], {
+			disabled: readonly ? '' : null
+		});
+		input.hidden = true;
+		select.addEventListener('change', function() {
+			error.textContent = '';
+			var custom = select.value === '__custom__';
+			input.hidden = !custom;
+			if (custom) input.focus();
+		});
+	}
+	function setHosts(hosts) {
+		if (!select) return;
+		var prev = select.value;
+		var items = UI.array(hosts);
+		var opts = [['', items.length ? '请选择局域网设备 IP' : '暂无在线设备，可选择手动输入']];
+		items.forEach(function(h) {
+			if (!h || !h.ip) return;
+			var label = h.ip;
+			if (h.name) label += ' · ' + h.name;
+			else if (h.mac) label += ' (' + h.mac + ')';
+			opts.push([h.ip, label]);
+		});
+		opts.push(['__custom__', '手动输入 IP / 网段…']);
+		select.replaceChildren.apply(select, opts.map(function(c) {
+			return E('option', { value: c[0] }, c[1]);
+		}));
+		var keep = opts.some(function(c) { return c[0] === prev; });
+		select.value = keep ? prev : '';
+		input.hidden = select.value !== '__custom__';
+	}
 	function paint() {
 		list.replaceChildren();
 		values.forEach(function(value, i) {
@@ -56,7 +89,7 @@ function chips(main, key, readonly) {
 		});
 	}
 	function add() {
-		var v = input.value.trim();
+		var v = (select && select.value !== '__custom__') ? select.value.trim() : input.value.trim();
 		error.textContent = '';
 		if (!v) return true;
 		if (ports ? !/^[1-9]\d{0,4}$/.test(v) || Number(v) > 65535 : !validAddress(v)) {
@@ -64,7 +97,11 @@ function chips(main, key, readonly) {
 			return false;
 		}
 		if (values.indexOf(v) < 0) values.push(v);
-		input.value = '';
+		if (select && select.value !== '__custom__') {
+			select.value = '';
+		} else {
+			input.value = '';
+		}
 		paint();
 		return true;
 	}
@@ -72,10 +109,11 @@ function chips(main, key, readonly) {
 		if (ev.key === 'Enter') { ev.preventDefault(); add(); }
 	});
 	paint();
-	return { add: add, el: [
-		list, E('div', { 'class': 'cp-field-inline' }, [
-			input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })
-		]), error
+	var controls = select
+		? [select, input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })]
+		: [input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })];
+	return { add: add, setHosts: setHosts, el: [
+		list, E('div', { 'class': 'cp-field-inline' }, controls), error
 	] };
 }
 
@@ -142,6 +180,39 @@ function editor(cfg, options, apply) {
 	var down = number(main.download, '总下行带宽', 1, 1000, update);
 	var up = number(main.upload, '总上行带宽', 1, 1000, update);
 	var headroom = number(100 - (main.percent == null ? 92 : main.percent), '预留余量', 0, 50, update);
+	var capRows = [], capBox = E('div', { 'class': 'cp-hqos-caps' });
+	// 统一在流控页维护各出口上下行容量，方便一键汇总并与总览带宽进度条保持同步。
+	function buildOutletCaps() {
+		capRows = [];
+		var list = UI.array(options.outlets());
+		if (!list.length) {
+			capBox.replaceChildren(E('div', { 'class': 'cp-muted' }, '暂无出口，请在「出口与账号」中配置。'));
+			return;
+		}
+		var nodes = list.map(function(o, idx) {
+			var dlIn = UI.textInput(o.download_mbps || 50, {
+				type: 'number', required: '', min: 1, max: 10000, step: 1,
+				disabled: disabled, 'aria-label': '下行容量 ' + (o.id || idx)
+			});
+			var ulIn = UI.textInput(o.upload_mbps || 80, {
+				type: 'number', required: '', min: 1, max: 10000, step: 1,
+				disabled: disabled, 'aria-label': '上行容量 ' + (o.id || idx)
+			});
+			capRows.push({ outlet: o, dl: dlIn, ul: ulIn });
+			var label = options.outletLabel ? options.outletLabel(o, idx) : (o.id || ('出口 ' + (idx + 1)));
+			return E('div', { 'class': 'cp-hqos-cap-row' }, [
+				E('span', { 'class': 'cp-hqos-cap-name' }, [
+					label,
+					o.enabled === '1' ? '' : E('span', { 'class': 'cp-muted' }, '（已停用）')
+				]),
+				E('span', { 'class': 'cp-hqos-cap-pair' }, [E('span', { 'class': 'cp-muted' }, '下行'), dlIn, E('span', { 'class': 'cp-muted' }, 'M')]),
+				E('span', { 'class': 'cp-hqos-cap-pair' }, [E('span', { 'class': 'cp-muted' }, '上行'), ulIn, E('span', { 'class': 'cp-muted' }, 'M')])
+			]);
+		});
+		capBox.replaceChildren.apply(capBox, nodes);
+	}
+	buildOutletCaps();
+
 	function update() {
 		main.download = Number(down.value);
 		main.upload = Number(up.value);
@@ -154,20 +225,20 @@ function editor(cfg, options, apply) {
 			mbps(main.download * main.percent * 10) + ' / ↑' + mbps(main.upload * main.percent * 10) +
 			'（将排队留在路由器芯片内，防止全速下载挤卡上网与 1080p 视频）';
 	}
-	var sum = UI.btn('按当前出口容量汇总', function() {
+	var sum = UI.btn('按各出口容量汇总', function() {
 		var dl = 0, ul = 0;
-		options.outlets().forEach(function(o) {
-			if (o.enabled !== '1') return;
-			dl += Number(o.download_mbps);
-			ul += Number(o.upload_mbps);
+		capRows.forEach(function(item) {
+			if (item.outlet.enabled !== '1') return;
+			dl += Number(item.dl.value) || 0;
+			ul += Number(item.ul.value) || 0;
 		});
-		down.value = dl;
-		up.value = ul;
+		if (dl > 0) down.value = Math.min(1000, dl);
+		if (ul > 0) up.value = Math.min(1000, ul);
 		update();
 	}, 'is-sm', { disabled: disabled });
-	var bypass = chips(main, 'bypass_ip', options.readonly);
-	var low = chips(main, 'low_ip', options.readonly);
-	var game = chips(main, 'game_port', options.readonly);
+	var bypass = chips(main, 'bypass_ip', options.readonly, true);
+	var low = chips(main, 'low_ip', options.readonly, true);
+	var game = chips(main, 'game_port', options.readonly, false);
 	function checkBudget() {
 		var us = 0, ds = 0, invalid = false;
 		fields.forEach(function(row, i) {
@@ -219,32 +290,55 @@ function editor(cfg, options, apply) {
 		update();
 		var bad = inputs.find(function(el) { return !el.validity.valid; });
 		if (bad) { bad.reportValidity(); return; }
-		return apply(cfg);
+		var caps = {};
+		for (var i = 0; i < capRows.length; i++) {
+			var item = capRows[i];
+			if (!item.dl.validity.valid) { item.dl.reportValidity(); return; }
+			if (!item.ul.validity.valid) { item.ul.reportValidity(); return; }
+			if (item.outlet && item.outlet.id) {
+				caps[item.outlet.id] = {
+					download_mbps: Number(item.dl.value),
+					upload_mbps: Number(item.ul.value)
+				};
+			}
+		}
+		var payload = Object.assign({}, cfg);
+		if (Object.keys(caps).length) payload.outlet_capacities = caps;
+		return apply(payload);
 	}, 'is-primary', { disabled: disabled });
-	return E('div', { 'class': 'cp-form' }, [
-		UI.toggle(main.enabled === '1', function(on) { main.enabled = on ? '1' : '0'; }, '启用硬件分层流控', options.readonly),
-		UI.field('总下行带宽（Mbps）', E('div', { 'class': 'cp-hqos-line' }, [down, sum])),
-		UI.field('总上行带宽（Mbps）', up),
-		UI.field('预留余量（%）', [headroom, preview]),
-		UI.field('不限速白名单', bypass.el, '白名单设备直接走硬件 HNAT 不限速通道，不参与流控限速'),
-		advanced,
-		E('div', { 'class': 'cp-hqos-line' }, [save, E('span', { 'class': 'cp-muted' }, '只应用硬件流控，不重载多拨或无线。')])
-	]);
+	return {
+		el: E('div', { 'class': 'cp-form' }, [
+			UI.toggle(main.enabled === '1', function(on) { main.enabled = on ? '1' : '0'; }, '启用流控（硬件分层 HQoS）', options.readonly),
+			UI.field('各出口上下行容量', capBox, '用于总览带宽占比显示，也可一键汇总到下方总带宽。'),
+			UI.field('总下行带宽（Mbps）', E('div', { 'class': 'cp-hqos-line' }, [down, sum])),
+			UI.field('总上行带宽（Mbps）', up),
+			UI.field('预留余量（%）', [headroom, preview]),
+			UI.field('不限速白名单', bypass.el, '白名单设备直接走硬件 HNAT 不限速通道，不参与流控限速'),
+			advanced,
+			E('div', { 'class': 'cp-hqos-line' }, [save, E('span', { 'class': 'cp-muted' }, '只应用流控与出口容量，不重载无线。')])
+		]),
+		setHosts: function(hosts) {
+			bypass.setHosts(hosts);
+			low.setHosts(hosts);
+		},
+		syncOutlets: buildOutletCaps
+	};
 }
 
 return baseclass.extend({
 	create: function(options) {
 		var strip = E('div', { 'class': 'cp-hqos-line' });
-		var form = E('div', {}, '正在读取硬件流控配置…');
+		var form = E('div', {}, '正在读取流控配置…');
 		var notice = E('div', { role: 'status' });
 		var rows = E('tbody'), render = counters(strip, rows);
-		var saving = false, reading, ready = false;
+		var saving = false, reading, ready = false, viewRef = null;
 		function message(text, error) {
 			notice.className = error ? 'cp-field-error' : 'cp-muted';
 			notice.textContent = text;
 		}
 		function unavailable() {
 			ready = false;
+			viewRef = null;
 			form.replaceChildren();
 			strip.replaceChildren();
 			message('未安装 mtk-hqos-tier，无法配置硬件流控。', false);
@@ -255,10 +349,12 @@ return baseclass.extend({
 			reading = options.status().then(function(res) {
 				if (!res.installed) return unavailable();
 				if (!ready) {
-					form.replaceChildren(editor(res.config, Object.assign({ rows: rows }, options), apply));
+					viewRef = editor(res.config, Object.assign({ rows: rows }, options), apply);
+					form.replaceChildren(viewRef.el);
 					ready = true;
 					message('', false);
 				}
+				if (viewRef && viewRef.setHosts) viewRef.setHosts(res.hosts);
 				render(res.runtime, options.hardware());
 			}).catch(function(err) {
 				strip.textContent = '队列状态暂不可用，请稍后刷新。';
@@ -277,6 +373,7 @@ return baseclass.extend({
 				return options.save(snapshot);
 			}).then(function(res) {
 				if (!res.installed) return unavailable();
+				if (res.outlet_capacities && options.onCapacitySaved) options.onCapacitySaved(res.outlet_capacities);
 				message('已应用提交时的流控设置。', false);
 			}).catch(function(err) { message(err.message, true); }).finally(function() {
 				saving = false;
@@ -284,9 +381,13 @@ return baseclass.extend({
 			});
 		}
 		var pane = E('div', { 'class': 'cp-pane cp-hqos' }, [
-			UI.card('硬件流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])],
+			UI.card('流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])],
 				UI.btn('刷新队列统计', refresh, 'is-sm'))
 		]);
-		return { el: pane, refresh: refresh };
+		return {
+			el: pane,
+			refresh: refresh,
+			syncOutlets: function() { if (viewRef && viewRef.syncOutlets) viewRef.syncOutlets(); }
+		};
 	}
 });

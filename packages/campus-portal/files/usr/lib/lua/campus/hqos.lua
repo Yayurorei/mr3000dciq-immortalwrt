@@ -121,9 +121,54 @@ local function public(raw)
     return cfg
 end
 
+local function ipv4_key(ip)
+    local a,b,c,d=ip:match('^(%d+)%.(%d+)%.(%d+)%.(%d+)$')
+    if not a then return 0 end
+    return ((tonumber(a)*256+tonumber(b))*256+tonumber(c))*256+tonumber(d)
+end
+
+-- 读取局域网在线设备列表（DHCP 租约优先，补充 ARP 表中的静态 IP），供白名单下拉框选择。
+local function lan_hosts(lan)
+    local seen,list={},{}
+    local leases=U.read('/tmp/dhcp.leases',131072) or ''
+    for line in leases:gmatch('[^\r\n]+') do
+        local _,mac,ip,host=line:match('^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)')
+        if ip and U.ip(ip) and not seen[ip] then
+            local name=(host and host~='*') and host or ''
+            seen[ip]={ip=ip,name=name,mac=(mac or ''):lower()}
+            list[#list+1]=seen[ip]
+        end
+    end
+    local arp=U.read('/proc/net/arp',131072) or ''
+    for line in arp:gmatch('[^\r\n]+') do
+        local ip,_,flags,mac,_,dev=line:match('^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)')
+        if ip and U.ip(ip) and flags~='0x0' and (not lan or lan=='' or dev==lan) and not seen[ip] then
+            seen[ip]={ip=ip,name='',mac=(mac or ''):lower()}
+            list[#list+1]=seen[ip]
+        end
+    end
+    table.sort(list,function(a,b) return ipv4_key(a.ip)<ipv4_key(b.ip) end)
+    return list
+end
+
+local function validate_capacities(caps)
+    if caps==nil then return nil end
+    assert(type(caps)=='table','invalid_capacity')
+    local clean={}
+    for id,row in pairs(caps) do
+        assert(U.id(id) and type(row)=='table','invalid_capacity')
+        clean[id]={
+            download_mbps=integer(row.download_mbps,1,10000,'invalid_capacity'),
+            upload_mbps=integer(row.upload_mbps,1,10000,'invalid_capacity')
+        }
+    end
+    return clean
+end
+
 function M.status(bus)
     if not installed() then return {installed=false} end
-    local cfg=public(read(bus))
+    local raw=read(bus)
+    local cfg=public(raw)
     -- 旧版控制脚本没有 status-json，不能因此禁止配置或虚报零丢包。
     local called,ok,r=pcall(P.ok,{ctl,'status-json'},'',3)
     local runtime
@@ -131,7 +176,8 @@ function M.status(bus)
         local data=U.decode(r.out)
         if data and type(data.queues)=='table' then runtime=data end
     end
-    return {installed=true,config=cfg,runtime=runtime}
+    local lan=(raw.main and type(raw.main.lan)=='string' and raw.main.lan~='') and raw.main.lan or 'br-lan'
+    return {installed=true,config=cfg,runtime=runtime,hosts=lan_hosts(lan)}
 end
 
 -- 按白名单覆盖字段。清空列表和恢复原来不存在的选项都要用 delete。
@@ -161,12 +207,21 @@ end
 
 function M.save(bus,raw)
     if not installed() then return {installed=false} end
-    local cfg=M.validate(U.decode(raw))
+    local decoded=U.decode(raw)
+    assert(type(decoded)=='table','invalid_hqos_config')
+    local caps=validate_capacities(decoded.outlet_capacities)
+    local clean_input=U.copy(decoded)
+    clean_input.outlet_capacities=nil
+    local cfg=M.validate(clean_input)
     -- 独立会话防止一起提交浏览器中尚未应用的网络配置。
     local sid=assert(S.call(bus,'session','create',{timeout=60}).ubus_rpc_session,'session_failed')
     local ok,err=pcall(function()
-        S.call(bus,'session','grant',{ubus_rpc_session=sid,scope='uci',
-            objects={{package_name,'read'},{package_name,'write'}}})
+        local grants={{package_name,'read'},{package_name,'write'}}
+        if caps and next(caps) then
+            grants[#grants+1]={'campus_portal','read'}
+            grants[#grants+1]={'campus_portal','write'}
+        end
+        S.call(bus,'session','grant',{ubus_rpc_session=sid,scope='uci',objects=grants})
         local backup=U.copy(read(bus,sid))
         assert(pcall(write,bus,sid,backup,cfg),'hqos_write_failed')
         if not reload() then
@@ -174,10 +229,27 @@ function M.save(bus,raw)
             reload()
             error('hqos_apply_failed',0)
         end
+        -- 同步更新多拨出口上下行容量，仅改 campus_portal UCI，不触发无线重载。
+        if caps and next(caps) then
+            local cp=S.uci(bus,sid,'get',{config='campus_portal'}).values or {}
+            local dirty=false
+            for id,row in pairs(caps) do
+                local sec=cp[id]
+                if sec and sec['.type']=='outlet' then
+                    local dl,ul=tostring(row.download_mbps),tostring(row.upload_mbps)
+                    if tostring(sec.download_mbps)~=dl or tostring(sec.upload_mbps)~=ul then
+                        S.uci(bus,sid,'set',{config='campus_portal',section=id,
+                            values={download_mbps=dl,upload_mbps=ul}})
+                        dirty=true
+                    end
+                end
+            end
+            if dirty then S.uci(bus,sid,'commit',{config='campus_portal'}) end
+        end
     end)
     pcall(bus.call,bus,'session','destroy',{ubus_rpc_session=sid})
     if not ok then error(err,0) end
-    return {installed=true,ok=true,config=cfg}
+    return {installed=true,ok=true,config=cfg,outlet_capacities=caps}
 end
 
 return M

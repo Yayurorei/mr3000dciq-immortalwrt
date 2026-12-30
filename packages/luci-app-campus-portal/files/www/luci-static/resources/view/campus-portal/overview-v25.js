@@ -42,12 +42,13 @@ function notifyOk(msg) {
 }
 
 function ensureStylesheet() {
-	var href = L.resource('campus-portal/style.css') + '?v=' + version + '-hqos';
-	if (document.querySelector('link[data-cp-style="' + version + '"]')) return;
+	var v = version + '-hqos2';
+	var href = L.resource('campus-portal/style.css') + '?v=' + v;
+	if (document.querySelector('link[data-cp-style="' + v + '"]')) return;
 	document.head.appendChild(E('link', {
 		rel: 'stylesheet',
 		href: href,
-		'data-cp-style': version
+		'data-cp-style': v
 	}));
 }
 
@@ -331,7 +332,7 @@ return view.extend({
 			['overview', '总览'],
 			['outlets', '出口与账号'],
 			['routing', '分流与内穿'],
-			['hqos', '硬件流控'],
+			['hqos', '流控'],
 			['system', '系统与诊断']
 		];
 		this.tabButtons = {};
@@ -356,6 +357,20 @@ return view.extend({
 		this.hqos = HQoS.create({
 			readonly: this.readonly,
 			outlets: function() { return self.cfg.outlets; },
+			outletLabel: function(o, idx) {
+				var acc = self.findAccount(o.account);
+				var name = self.configOutletLabel(o, idx);
+				return acc && (acc.label || acc.username) ? (name + ' · ' + (acc.label || acc.username)) : name;
+			},
+			onCapacitySaved: function(caps) {
+				self.cfg.outlets.forEach(function(o) {
+					if (caps[o.id]) {
+						o.download_mbps = caps[o.id].download_mbps;
+						o.upload_mbps = caps[o.id].upload_mbps;
+					}
+				});
+				self.applyStatus(self.lastStatus);
+			},
 			hardware: function() { return self.cap.hnat || {}; },
 			status: function() { return api.hqos_status().then(check); },
 			save: function(config) { return api.hqos_save(JSON.stringify(config)).then(check); }
@@ -566,7 +581,7 @@ return view.extend({
 		var outletsCard = UI.card('认证出口', [
 			E('div', { 'class': 'cp-table-wrap' }, [
 				E('table', { 'class': 'cp-table' }, [
-					E('thead', {}, E('tr', {}, ['启用', '出口', '关联账号', '类别', '上下行容量 (Mbps)', '权重', '操作'].map(function(h) { return E('th', {}, h); }))),
+					E('thead', {}, E('tr', {}, ['启用', '出口', '关联账号', '类别', '权重', '操作'].map(function(h) { return E('th', {}, h); }))),
 					this.outletsTbody
 				])
 			])
@@ -598,7 +613,7 @@ return view.extend({
 		this.addOutletBtn.disabled = this.readonly || this.cfg.outlets.length >= limit;
 		this.addOutletBtn.title = this.cfg.outlets.length >= limit ? Copy.error('outlet_limit') : '';
 		if (!this.cfg.outlets.length) {
-			this.outletsTbody.replaceChildren(E('tr', {}, E('td', { colspan: 7, 'class': 'cp-empty' }, '暂无认证出口，请点击右上角「新增出口」。')));
+			this.outletsTbody.replaceChildren(E('tr', {}, E('td', { colspan: 6, 'class': 'cp-empty' }, '暂无认证出口，请点击右上角「新增出口」。')));
 			return;
 		}
 		var rows = this.cfg.outlets.map(function(o, idx) {
@@ -631,7 +646,6 @@ return view.extend({
 				E('td', {}, device),
 				E('td', {}, accCell),
 				E('td', {}, renderCategoryIcon(o.category)),
-				E('td', { 'class': 'cp-num' }, '↓' + (o.download_mbps || 50) + ' / ↑' + (o.upload_mbps || 80)),
 				E('td', { 'class': 'cp-num' }, String(o.weight || 1)),
 				E('td', {}, E('div', { 'class': 'cp-row-actions' }, [
 					UI.btn('编辑', function() { self.openOutletModal(idx); }, 'is-sm', { disabled: self.readonly ? '' : null }),
@@ -708,8 +722,6 @@ return view.extend({
 		var cToggle = UI.toggle(fEnabled, function(v) { fEnabled = v; }, '参与认证与分流');
 		var cAcc = UI.select(orig.account, accChoices);
 		var cCat = UI.select(orig.category, Copy.categoryOptions);
-		var cDl = UI.textInput(orig.download_mbps || 50, { type: 'number', min: 1, max: 10000 });
-		var cUl = UI.textInput(orig.upload_mbps || 80, { type: 'number', min: 1, max: 10000 });
 		var cWeight = UI.textInput(orig.weight || 1, { type: 'number', min: 1, max: 100 });
 		// 无线模式默认留空以跟随射频硬件 MAC；有线切到无线的旧出口首次编辑也默认清空随机 MAC。
 		var initialMac = (wireless && !orig.radio) ? '' : (orig.mac || '');
@@ -739,9 +751,7 @@ return view.extend({
 					editor ? editor.el : '',
 					UI.field('关联账号', cAcc),
 					UI.field('终端类别', cCat),
-					UI.field('下行容量 (Mbps)', cDl, '用于总览中的带宽占用率显示。'),
-					UI.field('上行容量 (Mbps)', cUl),
-					UI.field('分流权重', cWeight, '1–100 整数，默认 1。'),
+					UI.field('分流权重', cWeight, '1–100 整数，默认 1。上下行容量请在「流控」页统一设置。'),
 					UI.fold('接口身份设置', [
 						wireless
 							? UI.field('硬件 MAC 校验（可选）', cMac, '无线双拨直接使用 apcli0 / apclix0 的射频硬件 MAC（驱动不支持自定义 STA MAC），请保持留空。')
@@ -753,11 +763,8 @@ return view.extend({
 			E('div', { 'class': 'right', style: 'margin-top:16px;display:flex;justify-content:flex-end;gap:8px' }, [
 				UI.btn('取消', ui.hideModal),
 				UI.btn('确定', function() {
-					var dl = Number(cDl.value), ul = Number(cUl.value), w = Number(cWeight.value);
+					var w = Number(cWeight.value);
 					var mac = cMac.value.trim().toLowerCase();
-					if (!Number.isInteger(dl) || dl < 1 || dl > 10000 || !Number.isInteger(ul) || ul < 1 || ul > 10000) {
-						errNode.textContent = Copy.error('invalid_capacity'); return;
-					}
 					if (!Number.isInteger(w) || w < 1 || w > 100) {
 						errNode.textContent = Copy.error('invalid_weight'); return;
 					}
@@ -771,8 +778,8 @@ return view.extend({
 						enabled: fEnabled ? '1' : '0',
 						account: cAcc.value,
 						category: cCat.value,
-						download_mbps: dl,
-						upload_mbps: ul,
+						download_mbps: Number(orig.download_mbps) || 50,
+						upload_mbps: Number(orig.upload_mbps) || 80,
 						weight: w,
 						mac: wireless ? mac : (mac || UI.genLocalMac())
 					});
@@ -1550,6 +1557,7 @@ return view.extend({
 		this.renderAccountsTable();
 		this.renderPinsTable();
 		this.renderVpnChips();
+		if (this.hqos && this.hqos.syncOutlets) this.hqos.syncOutlets();
 	},
 
 	/* ==================== ACTIONS & LUCI SAVE HOOKS ==================== */

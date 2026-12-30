@@ -2,6 +2,7 @@
 
 > 按时间降序精炼记录每次变更。
 
+- **2026-12-30 23:25**：同步 `multi-mt7981` 界面与流控体验优化（统一 5 个标签页宽度、流控页改名并统一承载出口上下行容量设置、不限速白名单升级为局域网在线 IP 下拉框），已热部署至 MR3000D-CIq 实机验证通过。
 - **2026-12-30 23:12**：升级 `packages/mtk-hqos-tier` 至 `1.1.0-1`（新增 `bypass_ip` 硬件不限速白名单走 `qid 0`、新增 `hqos-tier-ctl status-json` 实时队列统计接口、调整 `START=98` 监听 `eqos` 并开启 QoS 后重写 `q4` 防止归位偏移、默认带宽改为 `100/100`）；同步 `multi-mt7981` 无线热修与融合 HQoS 界面副本至 `packages/{campus-portal,luci-app-campus-portal}`，已热部署至 MR3000D-CIq 实机烟雾验收通过。
 - **2026-12-30 19:56**：T6 公开仓库 GitHub Actions 云编译（Run `#52733754752`）全绿 PASS，本地下载至 `artifacts/` 完成 8/8 `SHA256SUMS` 与镜像结构校验，工具链与下载缓存均已落盘。
 - **2026-12-30 18:46**：修复 T6 首次云编译中 `luci-app-natpierce` 的 `Build/Prepare` 二次 `$(eval)` 展开 `$$` 导致的打包失败（改用零 `$` 的 `find -exec cp`）；增强 `scripts/build.sh`（启用 `BUILD_LOG=1` 与失败自动 `-j1 V=s` 输出）与 CI 流水线（非取消时强制保存 `dl/` 与 `toolchain` 缓存），准备触发第二次云编译。
