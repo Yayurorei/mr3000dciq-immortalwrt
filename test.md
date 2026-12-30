@@ -2,6 +2,11 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## mtk-hqos-tier 1.1.0 与融合热修实机烟雾验证（2026-12-30 23:12）· PASS（简化流程）
+
+- **静态检查**：`sh -n`（`hqos-tier-ctl`、`qdma.sh`、`nft.sh`、`init.d/hqos-tier`）全通过，0 CRLF。
+- **MR3000D-CIq 实机验证**：`/usr/sbin/hqos-tier-ctl reload` 与 `status-json` 实测返回严格 JSON（`active=true, hook_toggle="enabled", sch_up=[1,2,3,4]@160000kbps, sch_down=[32,33,34,35]@96000kbps`），`q4` 稳定归位 `sch2`；`table inet hqos_tier` 规则正常生效，与 `campus-portal hqos_status` 端到端联调通过。
+
 ## T6 公开仓库 GitHub Actions 云编译验收（2026-12-30 19:55）· PASS
 
 - **Run `#52733754752`**（commit `5cca666`，[Actions Run](https://github.com/Yayurorei/mr3000dciq-immortalwrt/actions/runs/52733754752)）：**全绿 SUCCESS**，总耗时约 66 分钟（含首次全量工具链与下载缓存保存）。

@@ -1,0 +1,292 @@
+'use strict';
+'require baseclass';
+'require campus-portal.components as UI';
+'require campus-portal.copy as Copy';
+
+// 与固件的四级默认值同序。只恢复表内参数，保留用户的带宽和名单。
+var columns = [
+	['min_up', '保底上行 %', 0, 100], ['min_down', '保底下行 %', 0, 100],
+	['max_up', '封顶上行 %', 1, 100], ['max_down', '封顶下行 %', 1, 100],
+	['weight', '权重 1–15', 1, 15], ['resv', '预留描述符 1–4', 1, 4]
+];
+var tiers = [
+	['L1', '游戏 / DNS / ICMP / 内穿控制', [15, 15, 100, 100, 15, 2]],
+	['L2', '网页 / 1080p 视频（80、443）', [25, 35, 100, 100, 10, 4]],
+	['L3', '常规默认', [0, 0, 90, 90, 4, 4]],
+	['L4', 'BT / P2P / 下载机', [0, 0, 80, 80, 1, 4]]
+];
+
+function table(labels, body) {
+	return E('div', { 'class': 'cp-table-wrap' }, [
+		E('table', { 'class': 'cp-table' }, [
+			E('thead', {}, [E('tr', {}, labels.map(function(label) { return E('th', {}, label); }))]), body
+		])
+	]);
+}
+
+function validAddress(value) {
+	var parts = value.split('/'), ip = parts[0], v6 = ip.indexOf(':') !== -1;
+	if (parts.length > 2 || (parts.length === 2 &&
+		(!/^(0|[1-9]\d{0,2})$/.test(parts[1]) || Number(parts[1]) > (v6 ? 128 : 32)))) return false;
+	if (!v6) return ip.split('.').length === 4 && ip.split('.').every(function(n) {
+		return /^(0|[1-9]\d{0,2})$/.test(n) && Number(n) <= 255;
+	});
+	if (!/^[a-f0-9:.]+$/i.test(ip)) return false;
+	// 交给浏览器解析 IPv6 压缩与尾部点分地址，仅做语法检查，不发网络请求。
+	try { return !!new URL('http://[' + ip + ']/').hostname; }
+	catch (err) { return false; }
+}
+
+// 三个列表共享添加、回车和删除交互，输入未点添加时也会在应用前校验。
+function chips(main, key, readonly) {
+	var ports = key === 'game_port';
+	var values = main[key] = UI.array(main[key]).map(String);
+	var list = E('div', { 'class': 'cp-chips' });
+	var error = E('div', { 'class': 'cp-field-error', role: 'alert' });
+	var input = UI.textInput('', { 'class': 'cp-mono', disabled: readonly ? '' : null,
+		placeholder: ports ? '单个 UDP 端口，例如 27015' : 'IPv4、IPv6 或 CIDR 网段' });
+	function paint() {
+		list.replaceChildren();
+		values.forEach(function(value, i) {
+			var remove = UI.btn('×', function() {
+				values.splice(i, 1);
+				paint();
+			}, null, { 'class': 'cp-chip-x', 'aria-label': '移除 ' + value, disabled: readonly ? '' : null });
+			list.appendChild(E('span', { 'class': 'cp-chip cp-mono' }, [document.createTextNode(value), remove]));
+		});
+	}
+	function add() {
+		var v = input.value.trim();
+		error.textContent = '';
+		if (!v) return true;
+		if (ports ? !/^[1-9]\d{0,4}$/.test(v) || Number(v) > 65535 : !validAddress(v)) {
+			error.textContent = Copy.error('invalid_hqos_' + key);
+			return false;
+		}
+		if (values.indexOf(v) < 0) values.push(v);
+		input.value = '';
+		paint();
+		return true;
+	}
+	input.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter') { ev.preventDefault(); add(); }
+	});
+	paint();
+	return { add: add, el: [
+		list, E('div', { 'class': 'cp-field-inline' }, [
+			input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })
+		]), error
+	] };
+}
+
+function mbps(kbps) {
+	return (Number(kbps) / 1000) + ' Mbps';
+}
+
+// qdma_txq 读后清零。每份响应只累加一次，缺失的队列保持未知。
+function counters(strip, rows) {
+	var totals = {};
+	var ids = [1, 2, 3, 4, 32, 33, 34, 35];
+	function state(label, enabled) {
+		return UI.pill(label + (enabled == null ? ' 未知' : enabled ? ' 已启用' : ' 已关闭'), enabled ? 'ok' : 'muted');
+	}
+	function ceiling(sch) {
+		return sch && Number(sch.en) === 1 && sch.max_kbps != null ? mbps(sch.max_kbps) : '—';
+	}
+	return function(runtime, fallback) {
+		var r = runtime || {}, byId = {}, drops = 0;
+		UI.array(r.queues).forEach(function(q) {
+			var id = Number(q.qid);
+			if (ids.indexOf(id) < 0 || byId[id]) return;
+			byId[id] = q;
+			var total = totals[id] || (totals[id] = { packets: 0, bytes: 0, drops: 0 });
+			Object.keys(total).forEach(function(k) { total[k] += Number(q[k]) || 0; });
+		});
+		Object.keys(totals).forEach(function(id) { drops += totals[id].drops; });
+		var hook = r.hook_toggle;
+		var enabled = hook === 'enabled' || hook === true || hook === 1 ? true :
+			hook === 'disabled' || hook === false || hook === 0 ? false : fallback.enabled;
+		var count = Object.keys(byId).length;
+		strip.replaceChildren(
+			state('HNAT', enabled), state('硬件 HQoS', runtime ? r.active : fallback.hqos_enabled),
+			UI.tag('整形上限 ↓' + ceiling(r.sch_down) + ' / ↑' + ceiling(r.sch_up), 'accent'),
+			UI.tag('L1–L4 本页累计丢包 ' + (count ? drops : '—'), drops ? 'warn' : 'muted')
+		);
+		if (drops) strip.appendChild(E('strong', { 'class': 'cp-drop-alert' }, '出现丢包，请按实测带宽校准总带宽和余量。'));
+		if (count < ids.length) strip.appendChild(E('span', { 'class': 'cp-muted' },
+			count ? '部分队列不可用，统计仅含已读取队列。' : '队列统计不可用，请检查固件是否支持 status-json。'));
+		rows.replaceChildren();
+		ids.forEach(function(id, i) {
+			var q = byId[id], t = totals[id];
+			var fields = ['q' + id, (i < 4 ? '上行 L' : '下行 L') + (i % 4 + 1)];
+			fields = fields.concat(q ? [q.sch, mbps(q.min_kbps), mbps(q.max_kbps), t.packets, t.bytes, t.drops] :
+				['—', '—', '—', '—', '—', '—']);
+			rows.appendChild(E('tr', { 'class': q && t.drops ? 'is-row-warn' : '' },
+				fields.map(function(v) { return E('td', {}, String(v)); })));
+		});
+	};
+}
+
+function editor(cfg, options, apply) {
+	var main = cfg.main, disabled = options.readonly ? '' : null;
+	var preview = E('div', { 'class': 'cp-muted', 'aria-live': 'polite' });
+	var budget = E('div', { 'aria-live': 'polite' });
+	var fields = [], inputs = [];
+	function number(value, label, min, max, changed) {
+		var el = UI.textInput(value, { type: 'number', required: '', min: min, max: max,
+			step: 1, disabled: disabled, 'aria-label': label });
+		el.addEventListener('input', changed);
+		inputs.push(el);
+		return el;
+	}
+	var down = number(main.download, '总下行带宽', 1, 1000, update);
+	var up = number(main.upload, '总上行带宽', 1, 1000, update);
+	var headroom = number(100 - (main.percent == null ? 92 : main.percent), '预留余量', 0, 50, update);
+	function update() {
+		main.download = Number(down.value);
+		main.upload = Number(up.value);
+		main.percent = 100 - Number(headroom.value);
+		if (!down.validity.valid || !up.validity.valid || !headroom.validity.valid) {
+			preview.textContent = Copy.error(!headroom.validity.valid ? 'invalid_hqos_percent' : 'invalid_hqos_bandwidth');
+			return;
+		}
+		preview.textContent = '预留 ' + headroom.value + '% 余量 → 硬件整形上限：↓' +
+			mbps(main.download * main.percent * 10) + ' / ↑' + mbps(main.upload * main.percent * 10) +
+			'（将排队留在路由器芯片内，防止全速下载挤卡上网与 1080p 视频）';
+	}
+	var sum = UI.btn('按当前出口容量汇总', function() {
+		var dl = 0, ul = 0;
+		options.outlets().forEach(function(o) {
+			if (o.enabled !== '1') return;
+			dl += Number(o.download_mbps);
+			ul += Number(o.upload_mbps);
+		});
+		down.value = dl;
+		up.value = ul;
+		update();
+	}, 'is-sm', { disabled: disabled });
+	var bypass = chips(main, 'bypass_ip', options.readonly);
+	var low = chips(main, 'low_ip', options.readonly);
+	var game = chips(main, 'game_port', options.readonly);
+	function checkBudget() {
+		var us = 0, ds = 0, invalid = false;
+		fields.forEach(function(row, i) {
+			var t = cfg['l' + (i + 1)];
+			columns.forEach(function(col, j) {
+				t[col[0]] = Number(row[j].value);
+				if (!row[j].validity.valid) invalid = true;
+			});
+			us += t.min_up;
+			ds += t.min_down;
+			if (t.min_up > t.max_up || t.min_down > t.max_down) invalid = true;
+		});
+		var ok = !invalid && us <= 100 && ds <= 100;
+		budget.className = ok ? 'cp-muted' : 'cp-field-error';
+		budget.textContent = '四级保底合计 ↑' + us + '% / ↓' + ds + '%（各方向 ≤ 100%）' +
+			(ok ? '' : ' ' + Copy.error(invalid ? 'invalid_hqos_tier' : 'invalid_hqos_sum'));
+		return ok;
+	}
+	var body = E('tbody', {}, tiers.map(function(tier, i) {
+		var row = columns.map(function(col) {
+			return number(cfg['l' + (i + 1)][col[0]], tier[0] + ' ' + col[1], col[2], col[3], checkBudget);
+		});
+		fields.push(row);
+		return E('tr', {}, [E('td', {}, [E('strong', {}, tier[0]), E('div', { 'class': 'cp-muted' }, tier[1])])]
+			.concat(row.map(function(el) { return E('td', {}, [el]); })));
+	}));
+	var restore = UI.btn('恢复推荐预设', function() {
+		fields.forEach(function(row, i) {
+			row.forEach(function(el, j) { el.value = tiers[i][2][j]; });
+		});
+		checkBudget();
+	}, 'is-sm', { disabled: disabled });
+	var advanced = UI.fold('高级设置 · 四级带宽与硬件队列', [
+		E('div', { 'class': 'cp-form' }, [
+			table(['流量分级'].concat(columns.map(function(c) { return c[1]; })), body),
+			E('div', { 'class': 'cp-hqos-line' }, [budget, restore]),
+			UI.field('下载机强制低优', low.el, '列表中的设备或网段强制进入 L4，白名单优先。'),
+			UI.field('自定义游戏 UDP 端口', game.el, '匹配的 UDP 流量优先进入 L1，下载机规则优先。'),
+			E('strong', {}, '硬件 QDMA 队列明细'),
+			E('div', { 'class': 'cp-muted' }, '计数器读取后清零。包数、字节和丢包为本页各次读取的合计。'),
+			table(['队列', '方向', '调度器', '保底', '封顶', '包数', '字节', '丢包'], options.rows)
+		])
+	], false);
+	update();
+	checkBudget();
+	var save = UI.btn('应用流控设置', function() {
+		if (!bypass.add()) return;
+		if (!low.add() || !game.add() || !checkBudget()) { advanced.open = true; return; }
+		update();
+		var bad = inputs.find(function(el) { return !el.validity.valid; });
+		if (bad) { bad.reportValidity(); return; }
+		return apply(cfg);
+	}, 'is-primary', { disabled: disabled });
+	return E('div', { 'class': 'cp-form' }, [
+		UI.toggle(main.enabled === '1', function(on) { main.enabled = on ? '1' : '0'; }, '启用硬件分层流控', options.readonly),
+		UI.field('总下行带宽（Mbps）', E('div', { 'class': 'cp-hqos-line' }, [down, sum])),
+		UI.field('总上行带宽（Mbps）', up),
+		UI.field('预留余量（%）', [headroom, preview]),
+		UI.field('不限速白名单', bypass.el, '白名单设备直接走硬件 HNAT 不限速通道，不参与流控限速'),
+		advanced,
+		E('div', { 'class': 'cp-hqos-line' }, [save, E('span', { 'class': 'cp-muted' }, '只应用硬件流控，不重载多拨或无线。')])
+	]);
+}
+
+return baseclass.extend({
+	create: function(options) {
+		var strip = E('div', { 'class': 'cp-hqos-line' });
+		var form = E('div', {}, '正在读取硬件流控配置…');
+		var notice = E('div', { role: 'status' });
+		var rows = E('tbody'), render = counters(strip, rows);
+		var saving = false, reading, ready = false;
+		function message(text, error) {
+			notice.className = error ? 'cp-field-error' : 'cp-muted';
+			notice.textContent = text;
+		}
+		function unavailable() {
+			ready = false;
+			form.replaceChildren();
+			strip.replaceChildren();
+			message('未安装 mtk-hqos-tier，无法配置硬件流控。', false);
+		}
+		// 状态请求串行化，避免并发读取清零计数器或覆盖刚应用后的状态。
+		function refresh() {
+			if (saving || reading) return reading;
+			reading = options.status().then(function(res) {
+				if (!res.installed) return unavailable();
+				if (!ready) {
+					form.replaceChildren(editor(res.config, Object.assign({ rows: rows }, options), apply));
+					ready = true;
+					message('', false);
+				}
+				render(res.runtime, options.hardware());
+			}).catch(function(err) {
+				strip.textContent = '队列状态暂不可用，请稍后刷新。';
+				if (!ready) form.textContent = err.message;
+			}).finally(function() { reading = null; });
+			return reading;
+		}
+		function apply(cfg) {
+			if (saving || options.readonly) return;
+			saving = true;
+			message('正在应用流控设置…', false);
+			// 先冻结提交内容，保存期间继续编辑的草稿不会被后续刷新覆盖。
+			var snapshot = JSON.parse(JSON.stringify(cfg));
+			return Promise.resolve(reading).then(function() {
+				if (!ready) return { installed: false };
+				return options.save(snapshot);
+			}).then(function(res) {
+				if (!res.installed) return unavailable();
+				message('已应用提交时的流控设置。', false);
+			}).catch(function(err) { message(err.message, true); }).finally(function() {
+				saving = false;
+				return refresh();
+			});
+		}
+		var pane = E('div', { 'class': 'cp-pane cp-hqos' }, [
+			UI.card('硬件流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])],
+				UI.btn('刷新队列统计', refresh, 'is-sm'))
+		]);
+		return { el: pane, refresh: refresh };
+	}
+});

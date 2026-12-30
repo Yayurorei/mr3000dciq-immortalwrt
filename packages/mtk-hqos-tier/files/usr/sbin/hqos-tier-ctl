@@ -51,8 +51,20 @@ start_tier() {
 	fi
 }
 
-# 防火墙、UCI 和手动操作可能同时触发，串行写入硬件。
+# 与 EQoS 一样按分层表是否已加载判断运行状态，避免把 EQoS 独用的调度器算进去。
+status_json() {
+	local active=false
+	nft list table inet hqos_tier >/dev/null 2>&1 && active=true
+	LC_ALL=C awk -v root="$HNAT" -v active="$active" -f /usr/lib/hqos-tier/status.awk
+}
+
+# 防火墙、UCI 和手动操作串行写入硬件，界面查询只取共享锁。
 exec 9>/var/lock/hqos-tier.lock
+if [ "$1" = status-json ]; then
+	flock -s 9 || exit 1
+	status_json
+	exit $?
+fi
 flock -x 9 || exit 1
 case "$1" in
 	start|reload|restart) start_tier ;;
@@ -63,5 +75,5 @@ case "$1" in
 		cat "$HNAT/qdma_sch2" "$HNAT/qdma_sch3"
 		nft list table inet hqos_tier
 		;;
-	*) echo "usage: $0 {start|stop|reload|restart|status}" >&2; exit 2 ;;
+	*) echo "usage: $0 {start|stop|reload|restart|status|status-json}" >&2; exit 2 ;;
 esac

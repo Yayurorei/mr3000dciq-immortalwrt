@@ -4,6 +4,8 @@ local C=require("campus.config")
 local T=require("campus.transaction")
 local Native=require("campus.native")
 local S=require("campus.system")
+local Wifi=require('campus.wifi')
+local HQoS=require('campus.hqos')
 local M={}
 local Status=require('campus.status')
 function M.status(bus)
@@ -55,8 +57,17 @@ local function encryption(e)
 end
 function M.scan(bus,radio)
     local band=assert(U.radios[radio],'invalid_radio')
-    local ok,response=pcall(bus.call,bus,'iwinfo','scan',{device=band.ap})
-    assert(ok and type(response)=='table' and type(response.results)=='table','scan_failed')
+    -- 射频创建和 IFF_UP 并不同步，重试时必须重新读取接口状态。
+    local response
+    for attempt=1,2 do
+        if attempt==2 then require('nixio').nanosleep(1,500000000) end
+        local flags=tonumber(U.read('/sys/class/net/'..band.ap..'/flags',32) or '') or 0
+        if flags%2==1 and not Wifi.reloading() then
+            local ok,r=pcall(bus.call,bus,'iwinfo','scan',{device=band.ap})
+            if ok and type(r)=='table' and type(r.results)=='table' then response=r;break end
+        end
+    end
+    assert(response,'wireless_reloading')
     local results={}
     for _,ap in ipairs(response.results) do
         if type(ap)=='table' and type(ap.bssid)=='string' and ap.bssid:match('^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$') then
@@ -75,6 +86,8 @@ function M.execute(method,args)
     local bus=assert(require("ubus").connect())
     local function work()
         if method=="status" then return M.status(bus)
+        elseif method=='hqos_status' then return HQoS.status(bus)
+        elseif method=='hqos_save' then return T.lock(function() return HQoS.save(bus,args.config) end)
         elseif method=="scan" then return M.scan(bus,args.radio)
         elseif method=="config" then
             local snapshot=S.snapshot(bus,args.ubus_rpc_session)
@@ -82,7 +95,9 @@ function M.execute(method,args)
             return {version=Status.version,config=C.public(C.from_sections(snapshot.campus_portal,cap.parents)),capabilities=cap}
         elseif method=="plan" or method=="stage" then
             local cfg=U.decode(args.config)
-            return T.lock(function()return Native.request(bus,args.ubus_rpc_session,cfg,method=="stage")end)
+            return T.lock(function()
+                return Native.request(bus,args.ubus_rpc_session,cfg,method=='stage',args.prepare_wireless=='1')
+            end)
         elseif method=="relogin" then
             assert(args.outlet=="all" or U.id(args.outlet),"invalid_outlet")
             local cfg=C.load(bus)
@@ -102,6 +117,10 @@ function M.execute(method,args)
     return result
 end
 local errors={
+    wireless_reloading=true,hqos_apply_failed=true,hqos_write_failed=true,hqos_read_failed=true,hqos_restore_failed=true,
+    invalid_hqos_config=true,invalid_hqos_enabled=true,invalid_hqos_bandwidth=true,invalid_hqos_percent=true,
+    invalid_hqos_bypass_ip=true,invalid_hqos_low_ip=true,invalid_hqos_game_port=true,
+    invalid_hqos_tier=true,invalid_hqos_sum=true,
     invalid_tcp_mode=true,invalid_hnat_flush=true,invalid_auto_reboot=true,invalid_vpn_only_dst4=true,
     pin_limit=true,invalid_pin=true,invalid_pin_scope=true,invalid_pin_match=true,
     duplicate_pin_priority=true,pin_outlet_missing=true,offload_conflict=true,

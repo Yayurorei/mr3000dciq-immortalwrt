@@ -35,8 +35,8 @@ plan_direction() {
 
 qdma_plan() {
 	local up down percent
-	config_get up main upload 50
-	config_get down main download 500
+	config_get up main upload 100
+	config_get down main download 100
 	config_get percent main percent 92
 	in_range "$up" 1 1000 && in_range "$down" 1 1000 &&
 		in_range "$percent" 1 100 || return 1
@@ -49,17 +49,21 @@ qdma_write() {
 }
 
 qdma_apply() {
-	local node value
+	local node value q4=""
 	# 先确认是 64 队列布局。只读探测 qid0 和 PPD 的 qid63。
 	[ -e "$HNAT/qdma_txq0" ] && [ -e "$HNAT/qdma_txq63" ] &&
 		[ -w "$HNAT/qos_toggle" ] || return 1
 	while read -r node value; do
 		[ -w "$HNAT/$node" ] || return 1
+		[ "$node" = qdma_txq4 ] && q4="$value"
 	done < "$1"
+	[ -n "$q4" ] || return 1
 	while read -r node value; do
 		qdma_write "$node" "$value" || return 1
 	done < "$1"
-	qdma_write qos_toggle 1
+	qdma_write qos_toggle 1 || return 1
+	# 开启后按原计划重写 q4，确保它归属 sch2，不读清队列计数器。
+	qdma_write qdma_txq4 "$q4"
 }
 
 qdma_stop() {

@@ -140,9 +140,16 @@ function M.capabilities(bus,snapshot,target)
     if not U.wireless(target or (snapshot.campus_portal or {}).main or {}) then need(cap.macvlan,'macvlan') end
     cap.conntrack=not not (f.access('/usr/sbin/conntrack') or f.access('/sbin/conntrack'))
     cap.udp_pin_fast_failover=cap.conntrack and 'available' or 'degraded'
-    local doc=U.decode(output({'/usr/sbin/nft','-j','list','ruleset'}))
-    need(doc and doc.nftables,'nftables-json')
-    doc=doc and doc.nftables and doc or {nftables={}}
+    -- fw4 换表时 Netlink 可能中断导出，最多再读三次，成功立即结束。
+    local doc
+    for attempt=0,3 do
+        if attempt>0 then require('nixio').nanosleep(0,200000000) end
+        doc=U.decode(output({'/usr/sbin/nft','-j','list','ruleset'}))
+        if doc and type(doc.nftables)=='table' then break end
+        doc=nil
+    end
+    need(doc,'nftables-json')
+    doc=doc or {nftables={}}
     cap.offload_details=M.offload(snapshot,doc)
     cap.offload_conflict=#cap.offload_details>0
     cap.wed=not not f.access('/sys/module/mtk_wed')
@@ -276,7 +283,14 @@ end
 function M.runtime(operations,rollback)
     for _,op in ipairs(operations)do assert(op.kind~="file","unsupported_runtime_operation")end
 end
+function M.release_wireless()
+    local wifi=require('campus.wifi')
+    wifi.release_dhcp('apcli0')
+    wifi.release_dhcp('apclix0')
+end
 function M.reload(bus,wireless)
+    -- netifd 重读配置也可能先拆 STA，必须在两个 reload 之前完成退租。
+    if wireless then M.release_wireless() end
     M.call(bus,"network","reload",{})
     if wireless then assert(P.ok({"/sbin/wifi","reload"},"",20),"wireless_reload_failed") end
     assert(P.ok({"/etc/init.d/firewall","reload"},"",10),"firewall_reload_failed")

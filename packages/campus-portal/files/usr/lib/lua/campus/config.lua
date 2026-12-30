@@ -5,6 +5,12 @@ M.defaults={enabled='0',mode='wired',parent='',tcp_mode='round_robin',hnat_flush
     portal='http://192.168.200.2:801/eportal/',portal_status_url='http://192.168.200.2/drcom/chkstatus',
     ping_host='223.5.5.5',ping_fallback='119.29.29.29',ping_extra='114.114.114.114',tcp_probe_host='223.5.5.5',
     interval=3,ping_timeout=1,status_timeout=2,auth_timeout=10,retry_initial=5,retry_max=300,vpn_only_dst4={}}
+-- 无线偶发延迟更高，只替换未指定的探活默认值。
+local function defaults(main)
+    local g=U.copy(M.defaults)
+    if U.wireless(main) then g.interval=5;g.ping_timeout=3;g.status_timeout=4 end
+    return g
+end
 local ranges={interval={2,3600},auth_timeout={1,60},ping_timeout={1,10},status_timeout={1,30},
     retry_initial={5,3600},retry_max={5,3600}}
 local function number(v,lo,hi,code)
@@ -73,8 +79,8 @@ local function pin(p,ids,outlets,seen,ports)
         preferred_outlet=pref,sticky_failover=sticky,inbound_udp_port=port}
 end
 function M.from_sections(sections,parents)
-    local cfg={global=U.copy(M.defaults),accounts={},outlets={},pins={}}
     local main=sections.main or {}
+    local cfg={global=defaults(main),accounts={},outlets={},pins={}}
     if parents and not U.wireless(main) then
         local names={}
         for name in pairs(parents) do names[#names+1]=name end
@@ -166,7 +172,7 @@ function M.validate(input,old,activation)
     assert(#input.outlets<=10,"outlet_limit")
     array(input.accounts,'invalid_config')
     array(input.outlets,'invalid_config')
-    local c={global=U.copy(M.defaults),accounts={},outlets={},pins={}}
+    local c={global=defaults(input.global),accounts={},outlets={},pins={}}
     local g=c.global
     for k in pairs(M.defaults) do
         local v=input.global[k]
@@ -259,9 +265,10 @@ function M.validate(input,old,activation)
 end
 function M.sections(c)
     local sections={main={['.type']='global'}}
+    local fallback=defaults(c.global)
     for k in pairs(M.defaults) do
         local v=c.global[k]
-        if v==nil then v=M.defaults[k] end
+        if v==nil then v=fallback[k] end
         if type(v)~='table' then sections.main[k]=tostring(v)
         elseif #v>0 then sections.main[k]=U.copy(v) end
     end

@@ -5,17 +5,19 @@
 'require poll';
 'require campus-portal.copy as Copy';
 'require campus-portal.components as UI';
+'require campus-portal.hqos as HQoS';
 
 var version = '2.2.0-mt7981';
 var api = {};
 ['status', 'config', 'diagnostics'].forEach(function(m) {
 	api[m] = rpc.declare({ object: 'campus-portal', method: m, expect: {} });
 });
-['plan', 'stage'].forEach(function(m) {
-	api[m] = rpc.declare({ object: 'campus-portal', method: m, params: ['config'], expect: {} });
-});
+api.plan = rpc.declare({ object: 'campus-portal', method: 'plan', params: ['config'], expect: {} });
+api.stage = rpc.declare({ object: 'campus-portal', method: 'stage', params: ['config', 'prepare_wireless'], expect: {} });
 api.relogin = rpc.declare({ object: 'campus-portal', method: 'relogin', params: ['outlet'], expect: {} });
 api.scan = rpc.declare({ object: 'campus-portal', method: 'scan', params: ['radio'], expect: {} });
+api.hqos_status = rpc.declare({ object: 'campus-portal', method: 'hqos_status', expect: {} });
+api.hqos_save = rpc.declare({ object: 'campus-portal', method: 'hqos_save', params: ['config'], expect: {} });
 
 function check(res) {
 	if (!res || typeof res !== 'object' || !Object.keys(res).length)
@@ -40,7 +42,7 @@ function notifyOk(msg) {
 }
 
 function ensureStylesheet() {
-	var href = L.resource('campus-portal/style.css') + '?v=' + version;
+	var href = L.resource('campus-portal/style.css') + '?v=' + version + '-hqos';
 	if (document.querySelector('link[data-cp-style="' + version + '"]')) return;
 	document.head.appendChild(E('link', {
 		rel: 'stylesheet',
@@ -255,11 +257,41 @@ return view.extend({
 	load: function() {
 		ensureStylesheet();
 		return Promise.all([api.config(), api.status()]).then(function(r) {
-			return r.map(check);
-		});
+			var data = r.map(check);
+			if (!data[0].config || !data[0].config.global) return null;
+			return data;
+		}).catch(function() { return null; });
+	},
+
+	// 手动和定时重试共用同一请求。拿到完整数据后才初始化轮询和表单。
+	waitForRouter: function() {
+		var self = this, timer, busy = false;
+		var button = UI.btn('立即重试', retry);
+		var panel = E('div', { 'class': 'cp-app' }, [
+			UI.card('校园网多拨', [E('div', { 'class': 'cp-banner is-warn', role: 'status' }, [
+				E('span', {}, '正在等待路由器/无线重载恢复，3 秒后自动重试…'), button
+			])])
+		]);
+		function retry() {
+			if (busy || !panel.isConnected) return;
+			window.clearTimeout(timer);
+			busy = true;
+			button.disabled = true;
+			return self.load().then(function(data) {
+				if (!panel.isConnected) return;
+				if (data) panel.replaceWith(self.render(data));
+				else timer = window.setTimeout(retry, 3000);
+			}).finally(function() {
+				busy = false;
+				button.disabled = false;
+			});
+		}
+		timer = window.setTimeout(retry, 3000);
+		return panel;
 	},
 
 	render: function(data) {
+		if (!data) return this.waitForRouter();
 		var self = this;
 		this.version = data[0].version || data[1].version || version;
 		this.cfg = normalizeConfig(data[0].config);
@@ -294,11 +326,12 @@ return view.extend({
 			])
 		]);
 
-		/* 4 Primary Tabs */
+		/* 主标签栏 */
 		var tabDefs = [
 			['overview', '总览'],
 			['outlets', '出口与账号'],
 			['routing', '分流与内穿'],
+			['hqos', '硬件流控'],
 			['system', '系统与诊断']
 		];
 		this.tabButtons = {};
@@ -319,6 +352,15 @@ return view.extend({
 		this.tabPanes.overview = this.buildOverviewPane();
 		this.tabPanes.outlets = this.buildOutletsPane();
 		this.tabPanes.routing = this.buildRoutingPane();
+		// 流控草稿独立保存，切换标签及轮询都不会覆盖编辑中的参数。
+		this.hqos = HQoS.create({
+			readonly: this.readonly,
+			outlets: function() { return self.cfg.outlets; },
+			hardware: function() { return self.cap.hnat || {}; },
+			status: function() { return api.hqos_status().then(check); },
+			save: function(config) { return api.hqos_save(JSON.stringify(config)).then(check); }
+		});
+		this.tabPanes.hqos = this.hqos.el;
 		this.tabPanes.system = this.buildSystemPane();
 
 		Object.keys(this.tabPanes).forEach(function(k) {
@@ -331,6 +373,7 @@ return view.extend({
 			this.tabPanes.overview,
 			this.tabPanes.outlets,
 			this.tabPanes.routing,
+			this.tabPanes.hqos,
 			this.tabPanes.system
 		]);
 
@@ -341,6 +384,7 @@ return view.extend({
 		poll.add(function() {
 			self.pollTick++;
 			if (document.hidden) return;
+			if (self.activeTab === 'hqos' && self.pollTick % 3 === 0) return self.hqos.refresh();
 			if (self.activeTab !== 'overview' && self.activeTab !== 'system' && (self.pollTick % 5) !== 0) return;
 			return self.refreshStatus();
 		}, 2);
@@ -361,6 +405,7 @@ return view.extend({
 		if (id === 'overview' || id === 'system' || id === 'routing') {
 			this.applyStatus(this.lastStatus);
 		}
+		if (id === 'hqos') return this.hqos.refresh();
 	},
 
 	markDirty: function() {
@@ -1604,10 +1649,21 @@ return view.extend({
 		this.flushToggle._setChecked(this.cfg.global.hnat_flush_on_failover === '1');
 	},
 
-	handleSave: function() {
+	// 仅保存不释放租约。保持 LuCI 原有的检查与回滚模式。
+	handleSaveApply: function(ev, mode) {
+		return this.handleSave(ev, true).then(function() { return ui.changes.apply(mode == '0'); });
+	},
+
+	handleSave: function(ev, applying) {
 		var self = this;
-		return this.configRequest(api.stage).then(function(res) {
+		if (!this.cfg) return Promise.reject(new Error(Copy.error('wireless_reloading')));
+		return this.configRequest(function(config) {
+			return api.stage(config, applying === true ? '1' : '0');
+		}).then(function(res) {
 			if (!res.config) throw new Error('暂存响应不完整，请刷新页面核对。');
+			if (res.wireless_changed) {
+				ui.addNotification(null, E('p', {}, '应用无线变更将短暂重启 Wi-Fi（约 10–15 秒），无线设备重连后页面会自动恢复'), 'warning');
+			}
 			self.cfg = normalizeConfig(res.config);
 			self.clearDirty();
 			self.refreshConfigViews();
@@ -1640,6 +1696,7 @@ return view.extend({
 
 	handleReset: function() {
 		var self = this;
+		if (!this.cfg) return;
 		return api.config().then(check).then(function(res) {
 			self.cfg = normalizeConfig(res.config);
 			if (res.capabilities) self.cap = res.capabilities;

@@ -22,6 +22,7 @@ return baseclass.extend({
 	ssidLabel: function(ssid, fallback) {
 		var node = E('bdi', { 'class': 'cp-ssid' });
 		node.textContent = ssid || fallback || '—';
+		node.title = node.textContent;
 		return node;
 	},
 
@@ -90,7 +91,7 @@ return baseclass.extend({
 			}, [
 				self.ssidLabel(ap.ssid, '隐藏网络（需手填 SSID）'),
 				self.tag(supported ? Copy.encryptions[ap.encryption] : '不支持的加密方式', supported ? 'muted' : 'warn'),
-				E('span', { 'class': 'cp-mono' }, ap.bssid || '—'),
+				E('span', { 'class': 'cp-mono', title: ap.bssid || '' }, ap.bssid || '—'),
 				E('span', {}, radioMetrics(ap))
 			]);
 		}
@@ -99,7 +100,16 @@ return baseclass.extend({
 		var scanButton = this.btn('扫描热点', function() {
 			radio.disabled = true;
 			results.textContent = '正在扫描…';
-			return scan(radio.value).then(function(res) {
+			return scan(radio.value).catch(function(err) {
+				if (err.code !== 'wireless_reloading') throw err;
+				results.textContent = '无线正在启动中，3 秒后自动重试…';
+				return new Promise(function(resolve) { window.setTimeout(resolve, 3000); }).then(function() {
+					if (!results.isConnected) return null;
+					results.textContent = '正在重新扫描…';
+					return scan(radio.value);
+				});
+			}).then(function(res) {
+				if (!res) return;
 				if (!res.results) throw new Error(Copy.error('scan_failed'));
 				var aps = self.array(res.results);
 				if (!aps.length) results.textContent = '未发现热点，可重试或手动填写。';
@@ -121,7 +131,9 @@ return baseclass.extend({
 
 		return {
 			el: E('div', { 'class': 'cp-form cp-wifi-editor' }, [
-				self.field('无线频段', [E('div', { 'class': 'cp-field-inline' }, [radio, scanButton]), results]),
+				self.field('无线频段', E('div', { 'class': 'cp-field-inline' }, [radio, scanButton])),
+				// 列表独占弹窗宽度，给长 SSID 留出可读空间。
+				results,
 				self.field('网络名称 (SSID)', ssid),
 				self.field('锁定 BSSID', bssid, '扫描选择后自动锁定，留空允许同名热点间漫游。'),
 				self.field('加密方式', encryption),

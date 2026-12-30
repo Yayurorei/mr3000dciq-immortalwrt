@@ -167,18 +167,30 @@ function M.plan(input, snapshot, caps)
     return {config=cfg, operations=changes, conflicts=conflicts}
 end
 
-function M.request(bus, sid, input, stage)
+function M.request(bus, sid, input, stage, prepare_wireless)
     assert(type(sid) == 'string' and #sid == 32 and sid:match('^%x+$') and not sid:match('^0+$'), 'session_failed')
     assert(type(input) == 'table' and type(input.global) == 'table', 'invalid_config')
     local snapshot = S.snapshot(bus, sid, U.wireless(input))
     local caps=S.capabilities(bus,snapshot,input)
     local changes = M.plan(input, snapshot, caps)
-    if stage then S.stage_native(bus, sid, changes.operations) end
+    if stage then
+        S.stage_native(bus, sid, changes.operations)
+        local changed=S.manages_wireless(changes.operations)
+        -- LuCI 原生应用不经过 system.reload。兼顾先暂存再点击保存并应用的情况。
+        if prepare_wireless and not changed then
+            local ok,r=pcall(S.uci,bus,sid,'changes',{config='wireless'})
+            local pending=ok and r.changes or {}
+            for _,op in ipairs(pending.wireless or pending) do
+                if type(op[2])=='string' and managed_name('wireless',op[2]) then changed=true;break end
+            end
+        end
+        if prepare_wireless and changed then S.release_wireless() end
+        return {config=C.public(changes.config),conflicts=changes.conflicts,wireless_changed=changed}
+    end
     local preview = {}
     for _, op in ipairs(changes.operations) do
         if op.config ~= 'campus_portal' then preview[#preview+1] = U.redact(op) end
     end
-    if stage then return {config=C.public(changes.config),conflicts=changes.conflicts} end
     local warnings={}
     if not caps.conntrack then warnings[#warnings+1]='udp_pin_fast_failover_degraded' end
     return {config=C.public(changes.config),changes=preview,warnings=warnings}

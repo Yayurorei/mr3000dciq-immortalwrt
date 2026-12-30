@@ -5,6 +5,7 @@
       "ubus": {
         "campus-portal": [
           "status",
+          "hqos_status",
           "config",
           "diagnostics",
           "scan",
@@ -13,6 +14,7 @@
       },
       "uci": [
         "campus_portal",
+        "hqos_tier",
         "network",
         "firewall",
         "wireless"
@@ -22,11 +24,13 @@
       "ubus": {
         "campus-portal": [
           "stage",
+          "hqos_save",
           "relogin"
         ]
       },
       "uci": [
         "campus_portal",
+        "hqos_tier",
         "network",
         "firewall",
         "wireless"

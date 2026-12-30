@@ -184,6 +184,20 @@ var causeText = {
 };
 
 var errorText = {
+	wireless_reloading: '无线接口正在启动或重载，请等待约 10 秒后重试。',
+	hqos_read_failed: '读取硬件流控配置失败，请检查 hqos_tier 的 main 和四级配置。',
+	hqos_write_failed: '硬件流控配置写入失败，请检查 UCI 和存储空间。',
+	hqos_apply_failed: '硬件流控应用失败，已还原原配置并尝试重新加载。请检查 HNAT、流卸载和队列状态。',
+	hqos_restore_failed: '硬件流控应用失败，原配置未能恢复。请立即检查 hqos_tier 和存储空间。',
+	invalid_hqos_config: '流控配置不完整或包含未知选项，请重新加载。',
+	invalid_hqos_enabled: '请检查硬件流控开关。',
+	invalid_hqos_bandwidth: '总下行和总上行带宽都应为 1–1000 Mbps 的整数。',
+	invalid_hqos_percent: '预留余量应为 0–50% 的整数。',
+	invalid_hqos_bypass_ip: '白名单需要合法的 IPv4、IPv6 地址或 CIDR 网段。',
+	invalid_hqos_low_ip: '下载机列表需要合法的 IPv4、IPv6 地址或 CIDR 网段。',
+	invalid_hqos_game_port: '游戏 UDP 端口应为 1–65535 的整数。',
+	invalid_hqos_tier: '每级保底为 0–100%，封顶为 1–100%，保底不能超过封顶。权重为 1–15，预留描述符为 1–4。',
+	invalid_hqos_sum: '上行和下行的四级保底之和各自不能超过 100%。',
 	dependencies_missing: '系统缺少必需依赖，请在「系统与诊断」中查看能力状态。',
 	invalid_mode: '请选择有线或无线接入模式。',
 	wired_parent_required: '有线模式需要选择物理上游接口。',

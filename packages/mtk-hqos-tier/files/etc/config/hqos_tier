@@ -2,9 +2,11 @@
 config global 'main'
 	option enabled '1'
 	option lan 'br-lan'
-	option download '500'
-	option upload '50'
+	option download '100'
+	option upload '100'
 	option percent '92'
+	# 白名单跳过分层限速，保留 qid 0，继续走 HNAT 硬件加速。
+	# list bypass_ip '192.168.1.10'
 	# 下载机优先归入 L4，可填写 IPv4、IPv6 或网段。
 	# list low_ip '192.168.1.200'
 	# 额外的游戏 UDP 端口，逐个添加。

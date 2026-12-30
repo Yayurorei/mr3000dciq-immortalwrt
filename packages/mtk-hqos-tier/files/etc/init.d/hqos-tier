@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
-# 在 TurboACC 启动后编程，重载时不先清空旧规则。
-START=95
+# 等 TurboACC、EQoS 和校园网服务初始化后再写队列，避免开机时被覆盖。
+START=98
 STOP=05
 USE_PROCD=1
 
@@ -17,5 +17,5 @@ status_service() {
 	/usr/sbin/hqos-tier-ctl status
 }
 service_triggers() {
-	procd_add_reload_trigger hqos_tier firewall turboacc
+	procd_add_reload_trigger hqos_tier firewall turboacc eqos
 }

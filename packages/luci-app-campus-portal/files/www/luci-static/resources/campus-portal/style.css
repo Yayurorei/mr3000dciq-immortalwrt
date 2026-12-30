@@ -732,6 +732,7 @@
 
 .cp-wifi-editor .cp-field-inline > select { min-width: 0; }
 .cp-wifi-editor .cp-field-inline > button { flex: none; }
+.cp-wifi-editor .cp-field-ctrl { min-width: 0; }
 
 /* 扫描列表局部滚动，同名热点可按 BSSID 和信号区分。 */
 .cp-scan-results {
@@ -741,10 +742,14 @@
 }
 
 .cp-hotspot {
-	display: flex;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto auto;
 	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
+	height: auto !important;
+	min-height: 36px;
+	line-height: 1.4;
+	box-sizing: border-box;
+	font-size: inherit;
 	width: 100%;
 	gap: 5px 10px;
 	padding: 9px 6px;
@@ -756,7 +761,25 @@
 	cursor: pointer;
 }
 
-.cp-hotspot .cp-ssid { font-weight: 600; }
+.cp-hotspot > * { white-space: nowrap; }
+.cp-hotspot .cp-ssid {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-weight: 600;
+}
+/* 窄屏第一行放名称和加密方式，第二行对齐 BSSID、信道和信号。 */
+@media (max-width: 640px) {
+	.cp-hotspot {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: auto auto;
+		height: auto !important;
+		column-gap: 4px;
+		font-size: clamp(10px, 2.8vw, 12px);
+	}
+	.cp-hotspot > :nth-child(even) { justify-self: end; }
+	.cp-hotspot .cp-mono { overflow: hidden; text-overflow: ellipsis; }
+}
 .cp-hotspot:hover:not(:disabled),
 .cp-hotspot:focus-visible { background: var(--cp-accent-bg); }
 .cp-hotspot:disabled { color: var(--cp-muted); cursor: not-allowed; }
@@ -791,6 +814,24 @@
 }
 
 .cp-chip-x:hover { color: var(--cp-err); }
+
+/* 队列表在卡片内横向滚动，避免数字框和 IPv6 地址撑宽整个页面。 */
+.cp-hqos .cp-form,
+.cp-hqos .cp-field-ctrl,
+.cp-hqos .cp-field-inline > input { min-width: 0; }
+.cp-hqos-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+}
+.cp-hqos .cp-hqos-line > input { flex: 1 1 130px; min-width: 100px; }
+.cp-hqos .cp-table td { white-space: nowrap; }
+.cp-hqos .cp-table input[type="number"] { min-width: 74px; max-width: 94px; }
+.cp-hqos .cp-chip { max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
+.cp-hqos .cp-chips:empty, .cp-hqos [role="status"]:empty { display: none; }
+.cp-hqos .cp-chip-x { height: auto !important; flex: none; }
+.cp-drop-alert { color: var(--cp-warn); }
 
 /* Advanced Fold */
 .cp-fold {

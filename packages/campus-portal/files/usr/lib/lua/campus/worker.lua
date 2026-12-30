@@ -38,11 +38,16 @@ function M.execute(q)
         assert(U.wireless(q.config),'invalid_task')
         -- 等另一频段恢复期间可能已自动连上，避免无谓断开。
         local matches,code=Wifi.check(q)
+        if code=='wireless_reloading' then return {code=code,wifi_attempted=false} end
         if code=='bssid_lock_failed' then
             return {code=code,wifi_locked=false,wifi_attempted=true,recovery_stage='lock'}
         end
         if matches and (U.read('/sys/class/net/'..dev..'/carrier',8) or ''):match('^1') then
-            return {code='link_recovered',wifi_locked=q.wifi_locked,wifi_attempted=false}
+            -- 已关联不代表 DHCP 成功。任务排队后再查一次，保护刚拿到租约的出口。
+            local address=q.dhcp_stuck and (link_status(q)['ipv4-address'] or {})[1]
+            if not q.dhcp_stuck or (address and U.ip(address.address)) then
+                return {code='link_recovered',wifi_locked=q.wifi_locked,wifi_attempted=false}
+            end
         end
         return Wifi.reconnect(q)
     end

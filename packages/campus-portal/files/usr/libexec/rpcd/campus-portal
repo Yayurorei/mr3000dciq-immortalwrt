@@ -4,7 +4,8 @@ local U=require("campus.util")
 local R=require("campus.rpc")
 if arg[1]=="list" then
     print(json.encode({
-        status={},config={},plan={config="x"},stage={config="x"},
+        status={},config={},plan={config="x"},stage={config="x",prepare_wireless="x"},
+        hqos_status={},hqos_save={config="x"},
         scan={radio="x"},relogin={outlet="x"},diagnostics={}
     }))
 elseif arg[1]=="call" then

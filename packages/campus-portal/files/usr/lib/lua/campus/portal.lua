@@ -52,9 +52,11 @@ function M.parse(body)
     local data=U.decode(body)
     if not data then return {kind="temporary",code="invalid_response"}end
     if data.result==1 or data.result=="1" or data.result=="ok" then return {kind="accepted",code="portal_accepted"}end
-    -- Conservative exact messages only; unknown account/session failures remain retryable.
+    -- 校园网可能把 LDAP 拒绝原因拼在错误号之后，其他未知错误仍允许重试。
     local message=data.msg or data.message
-    if message=="账号或密码错误" or message=="用户名或密码错误" or message=="Password Error" then
+    if message=="账号或密码错误" or message=="用户名或密码错误" or message=="Password Error"
+        or type(message)=='string' and (message:lower():find('ldap auth error',1,true)
+            or message:find('账号或者密码错误',1,true)) then
         return {kind="credentials",code="credentials_rejected"}
     end
     return {kind="temporary",code="portal_rejected"}

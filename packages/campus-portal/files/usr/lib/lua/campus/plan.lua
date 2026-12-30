@@ -30,6 +30,8 @@ function M.desired(cfg,snapshot,caps)
         local interface={[".type"]="interface",proto="dhcp",metric=tostring(100+slot),
             defaultroute="1",peerdns="1",ipv6="0"}
         if wireless then
+            -- 从 LuCI 全局待应用列表提交时也让 netifd 在停止 DHCP 客户端时退租。
+            interface.release='1'
             -- 由 mtwifi 把 STA 动态挂到 DHCP 接口。绝不接管已有的第三方 STA。
             assert(caps.wireless_reconnect and caps.radios and caps.radios[o.radio],'wireless_unavailable')
             local radio=(snapshot.wireless or {})[o.radio]

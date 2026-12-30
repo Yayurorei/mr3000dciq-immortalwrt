@@ -29,6 +29,7 @@ local function link(bus,e)
     end
     local carrier=(U.read(base..'carrier',8) or ''):match('^1')
     if e.wifi_recovery then
+        l.carrier=carrier~=nil
         -- 热插拔或接口重建会丢失驱动锁，即使 IP 和 MAC 均未变化也要重新确认。
         if consume('wifi-'..e.name) or not e.link or e.link.ifindex~=l.ifindex then
             Wifi.reset(e)
@@ -72,7 +73,9 @@ end
 function M.probe(ctx,e,now)
     local s=e.state
     local confirm=s.confirm
-    local ticket=State.ticket(s,'probe',now+2.2)
+    -- 无线确认可能先后等待同运营商和其他运营商两轮对照。
+    local window=U.wireless(ctx.g) and (2*ctx.g.ping_timeout+1) or 2.2
+    local ticket=State.ticket(s,'probe',now+window)
     e.probing=ticket
     local answer,peer,peerTicket,complete
     local routeReady=not confirm
@@ -148,11 +151,26 @@ function M.probe(ctx,e,now)
     end)
 end
 
+local function waiting_dhcp(e)
+    return e.wifi_recovery and e.wifi and e.wifi.associated and e.link.reason=='wait_address'
+        and (e.link.ip or '')==''
+end
+
 local function observe(ctx,bus,now,forced)
     local seen,seenMac={},{}
     for _,e in ipairs(ctx.entries) do
         local l=link(bus,e)
+        local prev=e.link
         e.link=l
+        if e.wifi_recovery then
+            -- 首次启动、STA 重建和新关联都要给驱动及 DHCP 留出稳定时间。
+            if not prev or prev.ifindex~=l.ifindex or (l.carrier and not prev.carrier)
+                or (l.bssid and l.bssid~=prev.bssid) then
+                e.settle_until=now+10
+                e.dhcp_retries=0
+            end
+            if not waiting_dhcp(e) then e.dhcp_retries=0 end
+        end
         if l.valid then
             if seen[l.ip] then
                 local prev=seen[l.ip]
@@ -275,7 +293,10 @@ end
 local function recoveryResult(ctx,e,data,now)
     -- 恢复过程中地址和链路版本会变化。只结算本次退避，重新观测后才允许入网。
     if not data or not U.equal(data.ticket,e.ticket) then data={code='worker_timeout'} end
-    if data.wifi_attempted~=false then Recovery.attempt(e.wifi_recovery,now) end
+    if data.wifi_attempted~=false then
+        Recovery.attempt(e.wifi_recovery,now)
+        e.settle_until=now+10
+    end
     if State.valid(e.state,e.ticket,now) and data.wifi_locked~=nil then e.wifi_locked=data.wifi_locked end
     e.wifi=nil;e.wifi_error=data.code=='bssid_lock_failed' and data.code or nil;e.wifi_next=0
     ctx.observeSoon=true
@@ -303,7 +324,13 @@ local function workers(ctx,now)
                         e.control=false;e.probing=nil;s.online=false;ctx.observeSoon=true
                     elseif e.task=='status' then State.portal(s,data,now,ctx.g)
                     elseif e.task=='login' then State.login(s,data,now,ctx.g)
-                    else s.retry_at=now+30 end
+                    else
+                        -- 只累计同一关联下未拿到地址的续租，给每次 Discover 完整的等待窗口。
+                        if waiting_dhcp(e) and (data.code=='dhcp_recovery' or data.code=='dhcp_recovery_failed') then
+                            e.dhcp_retries=(e.dhcp_retries or 0)+1
+                        end
+                        s.retry_at=now+30
+                    end
                     if wasOnline~=s.online then ctx.dirty=true end
                     ctx.event(s.id,data.code,'auth',(data.error or data.wifi_error) and 'warn' or 'info')
                 elseif e.link.valid then s.need_status=true;s.retry_at=now+ctx.g.retry_initial end
@@ -319,22 +346,30 @@ local function workers(ctx,now)
         if e.control and not e.probing and now>=s.next_at then M.probe(ctx,e,now) end
         if not e.job and now>=s.retry_at then
             local task,timeout
+            local settled=now>=(e.settle_until or 0)
+            local stuck=waiting_dhcp(e) and (e.dhcp_retries or 0)>=3
             local shared=ctx.outage.shared_outage or ctx.outage.operators[e.account.operator].outage
             -- 两路恢复共用一个执行名额，扫描和退避均不阻塞另一路的探活、认证。
-            if e.wifi_recovery and (e.wifi or e.wifi_error) and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
+            if e.wifi_recovery and settled and (e.wifi or e.wifi_error) and not repairing and not e.wifi_job and not ctx.writer and not ctx.dirty
                 and not e.member and e.link.ifindex>0 and Recovery.ready(e.wifi_recovery,now)
-                and (e.link.reason=='wait_link' or e.link.reason=='bssid_mismatch' or e.link.reason=='ssid_mismatch'
+                and (stuck or e.link.reason=='wait_link' or e.link.reason=='bssid_mismatch' or e.link.reason=='ssid_mismatch'
                     or e.link.reason=='ssid_status_unavailable'
                     or e.link.reason=='bssid_lock_failed' or e.link.reason=='bssid_status_unavailable') then
-                task='wifi_recover';timeout=55;repairing=true
+                if Wifi.reloading() then
+                    -- 轮询周期只有 40ms，持锁期间不必每轮都打开锁文件。
+                    s.retry_at=now+1
+                else
+                    task='wifi_recover';timeout=55;repairing=true
+                end
             elseif e.control and not s.online and (s.force or s.need_login) and not e.member and not ctx.writer and heavy<1
                 and now>=ctx.loginAfter and (not shared or s.force or not s.ever_online or (s.offline or 0)>=3) then
                 task='login';timeout=ctx.g.status_timeout+ctx.g.auth_timeout+3
                 ctx.loginAfter=now+(shared and 30 or 3)
             elseif e.control and s.need_status and statusCount<3 and not s.force then
                 task='status';timeout=ctx.g.status_timeout+1;s.need_status=nil
-            elseif not shared and e.link.reason=='wait_address' and heavy<1 and not ctx.writer then
-                task='recover';timeout=5;s.retry_at=now+30
+            elseif not shared and settled and not stuck and e.link.reason=='wait_address' and heavy<1 and not ctx.writer then
+                if e.wifi_recovery and Wifi.reloading() then s.retry_at=now+1
+                else task='recover';timeout=5;s.retry_at=now+30 end
             end
             if task then
                 if e.wifi_recovery and task=='login' then timeout=timeout+6
@@ -342,7 +377,7 @@ local function workers(ctx,now)
                 local t=State.ticket(s,task,math.ceil(now+timeout))
                 e.ticket=t;e.task=task
                 e.job=spawn({ticket=t,task=task,interface=e.name,link=e.link,outlet=e.outlet,
-                    config=ctx.g,wifi_locked=e.wifi_locked,account=task=='login' and e.account or nil},timeout)
+                    config=ctx.g,wifi_locked=e.wifi_locked,dhcp_stuck=stuck,account=task=='login' and e.account or nil},timeout)
                 if task=='status' then statusCount=statusCount+1
                 elseif task~='wifi_recover' then heavy=heavy+1 end
             end
@@ -397,7 +432,7 @@ function M.run()
         local a=accounts[o.account]
         local e={outlet=o,account=a,name='cp_'..o.id,slot=slot,state=State.new(o.id,slot,version),authpath=root..'auth-'..o.id}
         e.device=U.outlet_device(cfg,slot,o)
-        if wireless then e.wifi_recovery={} end
+        if wireless then e.wifi_recovery={};e.settle_until=ctx.started+10 end
         local ok,r=P.ok({'/usr/bin/sha256sum'},J.encode({a.username,a.password,a.operator,o.category,o.mac}),2)
         e.stamp=ok and r.out:match('^%x+')
         local prev=U.read(e.authpath,64)
@@ -479,4 +514,5 @@ function M.run()
 end
 M.link=link
 M.observe=observe
+M.workers=workers
 return M

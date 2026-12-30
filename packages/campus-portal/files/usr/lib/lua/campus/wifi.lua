@@ -1,7 +1,59 @@
 -- 直接读取 MT7981 关联状态，只有主动自愈才扫描目标热点。
 local U=require('campus.util')
 local P=require('campus.process')
-local M={}
+local n=require('nixio')
+local M={pid_prefix='/var/run/udhcpc-',sleep=n.nanosleep}
+
+-- 某些 mtwifi 版本用 flock，它和 nixio 的 lockf 锁互不可见。
+-- 只匹配同一设备上的同一 inode，避免被其他服务的锁误伤。
+local function flock_busy(path)
+    local fs=require('nixio.fs')
+    local st=fs.stat and fs.stat(path)
+    if not st or not st.ino or not st.dev then return false end
+    local major=math.floor(st.dev/256)%4096
+    local minor=st.dev%256+math.floor(st.dev/1048576)%4096*256
+    for a,b,ino in (U.read('/proc/locks',65536) or ''):gmatch('FLOCK%s+%S+%s+WRITE%s+%S+%s+(%x+):(%x+):(%d+)') do
+        if tonumber(ino)==st.ino and tonumber(a,16)==major and tonumber(b,16)==minor then return true end
+    end
+    return false
+end
+
+-- 锁文件会常驻，关闭句柄即释放探测锁，绝不删除文件。
+function M.reloading()
+    local path='/tmp/lock/mtwifi.lock'
+    if not require('nixio.fs').access(path) then return false end
+    local fd=n.open(path,'r')
+    if not fd then return not not require('nixio.fs').access(path) end
+    local free,errno=fd:lock('tlock')
+    fd:close()
+    -- 部分 nixio 用 lockf 实现写锁，只读句柄会返回 EBADF。
+    if not free and errno==9 then
+        fd=n.open(path,'r+')
+        if not fd then return true end
+        free=fd:lock('tlock')
+        fd:close()
+    end
+    return not free or flock_busy(path)
+end
+
+-- 先确认 PID 没有被其他进程复用，再让 udhcpc 趁旧 AP 仍在线时单播退租。
+function M.release_dhcp(sta)
+    if sta~='apcli0' and sta~='apclix0' then return false end
+    local pid=tonumber((U.read(M.pid_prefix..sta..'.pid',32) or ''):match('^%s*(%d+)%s*$'))
+    if not pid or pid<=1 or pid>4194304 then return false end
+    local cmd=U.read('/proc/'..pid..'/cmdline',4096) or ''
+    local program=(cmd:match('^([^%z]+)') or ''):match('[^/]+$')
+    if program~='udhcpc'
+        or not (cmd:find('\0-i\0'..sta..'\0',1,true) or cmd:find('\0-i'..sta..'\0',1,true)) then return false end
+    for _,a in ipairs(n.getifaddrs() or {}) do
+        if a.name==sta and U.ip(a.addr) and a.addr~='0.0.0.0' then
+            if not n.kill(pid,0) or not n.kill(pid,(n.const or {}).SIGUSR2 or 12) then return false end
+            M.sleep(0,300000000)
+            return true
+        end
+    end
+    return false
+end
 local function pinned(o)
     return o.bssid and o.bssid~=''
 end
@@ -69,6 +121,7 @@ local function lock(q,sta)
 end
 function M.check(q)
     if not U.wireless(q.config) then return true end
+    if M.reloading() then return false,'wireless_reloading' end
     local sta=assert(U.radios[q.outlet.radio],'unsupported_radio').sta
     if not lock(q,sta) then return false,'bssid_lock_failed' end
     return validate(q.outlet,P.run(command(sta),'',2))
@@ -101,6 +154,7 @@ function M.monitor(e,now)
         end
     end
     if e.link.ifindex==0 or now<e.wifi_next or (e.job and e.task=='wifi_recover') then return false end
+    if M.reloading() then e.wifi_next=now+1;return false end
     -- 锁定失败后交给串行恢复队列，避免每次状态采集都重复写驱动。
     if e.wifi_error=='bssid_lock_failed' then return false end
     e.locking=pinned(e.outlet) and not e.wifi_locked
@@ -123,6 +177,8 @@ local function target(radio,o)
 end
 
 function M.reconnect(q)
+    local deferred={control=true,code='wireless_reloading',wifi_attempted=false}
+    if M.reloading() then return deferred end
     local o=q.outlet
     local radio=assert(U.radios[o.radio],'unsupported_radio')
     local sta=radio.sta
@@ -151,6 +207,10 @@ function M.reconnect(q)
         end
     end
     -- 耗时扫描后再次确认接口没有重建。
+    if q.ticket and U.ifindex(sta)~=q.ticket.ifindex then return outcome('identity','identity_changed') end
+    if M.reloading() then return deferred end
+    M.release_dhcp(sta)
+    if M.reloading() then return deferred end
     if q.ticket and U.ifindex(sta)~=q.ticket.ifindex then return outcome('identity','identity_changed') end
     local function configure()
         if not set(sta,'ApCliEnable=0') then return 'disable' end

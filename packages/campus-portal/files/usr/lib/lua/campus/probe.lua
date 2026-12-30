@@ -46,7 +46,9 @@ local function connect(p,ip)
 end
 function M.start(pool,ip,g,confirm,callback)
     local now=U.now()
-    local group={callback=callback,attempts=M.targets(g,confirm),deadline=now+math.min(g.ping_timeout,confirm and .85 or .75)}
+    -- 有线保留快速摘口窗口，无线按配置等待，避免短时空口拥塞被误判为掉线。
+    local timeout=U.wireless(g) and g.ping_timeout or math.min(g.ping_timeout,confirm and .85 or .75)
+    local group={callback=callback,attempts=M.targets(g,confirm),deadline=now+timeout}
     pool[#pool+1]=group
     for _,p in ipairs(group.attempts) do
         p.start=now
