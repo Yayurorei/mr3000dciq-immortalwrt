@@ -2,6 +2,15 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## T6 公开仓库 GitHub Actions 云编译验收（2026-12-30 19:55）· PASS
+
+- **Run `#52733754752`**（commit `5cca666`，[Actions Run](https://github.com/Yayurorei/mr3000dciq-immortalwrt/actions/runs/52733754752)）：**全绿 SUCCESS**，总耗时约 66 分钟（含首次全量工具链与下载缓存保存）。
+- **产物与本地 `SHA256SUMS` 核验（8/8 OK）**：
+  - `jcg_q30-pro-mtkuboot-squashfs-factory.bin`（37.25 MB，`UBI` 镜像，远小于 `110.5 MiB` 分区上限）
+  - `jcg_q30-pro-mtkuboot-squashfs-sysupgrade.bin`（35.08 MB）
+  - 6 个独立原生 `.apk`：`campus-portal-2.2.0_p7981-r1.apk`、`luci-app-campus-portal-2.2.0_p7981-r1.apk`、`easytier-2.7.2-r1.apk`、`luci-app-natpierce-26.8.22-r1.apk`（含离线 `arm64` 二进制）、`mtk-hqos-tier-1.0.0-r1.apk`、`tunnel-hnat-bypass-1.0.0-r1.apk`。
+- **缓存验证**：`dl/` 与 `toolchain` 缓存均成功保存，二次调优编译预计缩短至 10–25 分钟。
+
 ## T6 云编译首轮排错记录（2026-12-30 18:46）
 
 - **Run `#52722119478`**：工具链、Linux 6.12 内核、`mt_wifi 7.6.7.3`、`mtk_hnat`、`warp`、`mtk-hqos-tier`、`tunnel-hnat-bypass`、`easytier`、`tailscale`、`campus-portal`、`luci-app-campus-portal` 全部一次编过；仅倒数第二个包 `package/mr3000dciq/luci-app-natpierce` 失败。
@@ -72,4 +81,4 @@
 - [x] **T3 - 4 级硬件 HQoS 脚本与配置审计**：验证 `qdma_sch2/3`（92% 整形）、`qdma_txq1..4` / `qdma_txq32..35` 参数合法性、shell 语法检查与启停幂等性。
 - [x] **T4 - 自定义包 Makefile 与离线二进制打包校验**：验证 `easytier`、`luci-app-natpierce`、`mtk-hqos-tier`、`tunnel-hnat-bypass`、`campus-portal`、`luci-app-campus-portal` 的依赖、无 `sch_cake`/`ifb`/通用 `luci-app-turboacc` 冲突及下载 URL 有效性。
 - [x] **T5 - 编译配置与 CI Workflow 校验**：验证 `mr3000dciq.config`、`scripts/build.sh` 与 `.github/workflows/build-mr3000dciq.yml` YAML 合法性、磁盘清理、锁定 Commit 检出及产物收集路径。
-- [ ] **T6 - 公开仓库 GitHub Actions 云编译实测**：推送公开仓库触发云编译，验证零报错产出 `sysupgrade.bin`、`factory.bin` 及 `.apk`。
+- [x] **T6 - 公开仓库 GitHub Actions 云编译实测**：推送公开仓库触发云编译，验证零报错产出 `sysupgrade.bin`、`factory.bin` 及 `.apk`。
