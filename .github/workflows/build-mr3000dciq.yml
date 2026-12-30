@@ -114,13 +114,14 @@ jobs:
           compression-level: 0
 
       - name: 保存下载缓存
+        if: ${{ !cancelled() }}
         uses: actions/cache/save@v4
         with:
           path: build/openwrt/dl
           key: ${{ env.DL_KEY }}${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: 保存首次构建或主动刷新的工具链
-        if: ${{ !steps.toolchain.outputs.cache-matched-key }}
+        if: ${{ !cancelled() && !steps.toolchain.outputs.cache-matched-key }}
         uses: actions/cache/save@v4
         with:
           path: |

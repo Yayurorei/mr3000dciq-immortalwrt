@@ -18,5 +18,6 @@
 - **QDMA HQoS 生效前提**：必须将 `qdma_sch2/3` 总限速设为实测宽带的 90%~95%，把瓶颈拉回路由器硬件队列；L1/L2 靠 `min_rate` + 高 `weight` 保底，L4 靠低 `weight` + `max_rate` 压低挤占。
 - **校园网 `multi-mt7981` 无 CAKE 共存原则**：移除 `tc`/`sch_cake`/`ifb`，完全依靠底层 `mtk_hnat` + QDMA 硬件流控；出口故障摘除时主动刷新 HNAT 流表，消除 PPE 硬件缓存黑洞。
 
-## 4. 云编译提速共识
-- EasyTier（Rust）与皎月连（闭源）采用官方 `aarch64` 静态二进制打包进原生 OpenWrt 包，避开 45 分钟 Rust 工具链编译与 Runner 爆盘风险；GitHub Actions 必须先清理 Runner 预装大件并启用 Toolchain/`dl` 缓存。
+## 4. 云编译提速与 OpenWrt Makefile 避坑共识
+- EasyTier（Rust）与皎月连（闭源）采用官方 `aarch64` 静态二进制打包进原生 OpenWrt 包，避开 45 分钟 Rust 工具链编译与 Runner 爆盘风险；GitHub Actions 必须先清理 Runner 预装大件并启用 Toolchain/`dl` 缓存（且缓存保存须加 `!cancelled()` 防单包报错丢弃整套工具链）。
+- **OpenWrt `Build/Prepare` 二次展开红线**：`include/package.mk` 中的 `Build/Prepare` 会经 `$(eval $(call Build/CoreTargets))` 二次展开，recipe 内写 `$$var` 会被二次展开截断（如 `$$bin_path` 变成 `in_path`）；应优先使用无 `$` 的命令（如 `find ... -exec cp {} ... \;`）。

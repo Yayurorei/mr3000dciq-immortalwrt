@@ -2,6 +2,12 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## T6 云编译首轮排错记录（2026-12-30 18:46）
+
+- **Run `#52722119478`**：工具链、Linux 6.12 内核、`mt_wifi 7.6.7.3`、`mtk_hnat`、`warp`、`mtk-hqos-tier`、`tunnel-hnat-bypass`、`easytier`、`tailscale`、`campus-portal`、`luci-app-campus-portal` 全部一次编过；仅倒数第二个包 `package/mr3000dciq/luci-app-natpierce` 失败。
+- **定位根因**：`Build/Prepare` 在 OpenWrt `include/package.mk` 中经 `$(eval $(call Build/CoreTargets))` 二次展开，导致 `bin_path="$$(find ...)"` 与 `$$bin_path` 被二次展成空串与 `in_path`。
+- **修复与加固**：改用零 `$` 符号的 `find ... -exec cp {} ... \;`；`scripts/build.sh` 增加 `BUILD_LOG=1` 与失败自动 `-j1 V=s`；Workflow 缓存保存改为 `!cancelled()` 避免失败丢弃工具链缓存。
+
 ## 定向复验报告（2026-12-30 17:32，独立 Reviewer）
 
 - **总体结论**：**PASS（4/4 P1 + 4/4 P2 全部通过，0 个遗留阻塞项）**。仅针对本轮修复项定向复验，未重复测试前序已通过且未改动内容；当前可直接提交并进入 **T6 公开仓库 GitHub Actions 云编译实测**。

@@ -39,12 +39,11 @@ $(eval $(call Download,natpierce))
 
 define Build/Prepare
 	$(call Build/Prepare/Default)
-	# 先解压到独立临时目录再按文件名定位，兼容归档内带或不带 ./ 前缀的条目。
 	rm -rf $(PKG_BUILD_DIR)/nat-bin
 	mkdir -p $(PKG_BUILD_DIR)/nat-bin
 	tar -xzf $(DL_DIR)/$(NAT_ARCHIVE) -C $(PKG_BUILD_DIR)/nat-bin
-	bin_path="$$(find $(PKG_BUILD_DIR)/nat-bin -type f -name natpierce | head -n 1)"; \
-	test -n "$$bin_path" && cp "$$bin_path" $(PKG_BUILD_DIR)/natpierce
+	find $(PKG_BUILD_DIR)/nat-bin -type f -name natpierce -exec cp {} $(PKG_BUILD_DIR)/natpierce \;
+	test -f $(PKG_BUILD_DIR)/natpierce
 	$(SED) "s/current_version 'N\/A'/current_version 'v$(NAT_VERSION)'/" $(PKG_BUILD_DIR)/$(PKG_NAME)/root/etc/config/natpierce
 endef
 
@@ -63,7 +62,7 @@ endef
 # 仅刷新本地 LuCI 缓存，绝不在安装阶段联网下载主程序。
 define Package/luci-app-natpierce/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] && exit 0
+[ -n "$$IPKG_INSTROOT" ] && exit 0
 rm -f /tmp/luci-indexcache.*
 rm -rf /tmp/luci-modulecache/
 killall -HUP rpcd 2>/dev/null || true
