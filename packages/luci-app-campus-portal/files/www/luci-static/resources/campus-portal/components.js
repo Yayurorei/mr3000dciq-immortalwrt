@@ -3,7 +3,7 @@
 'require ui';
 'require campus-portal.copy as Copy';
 
-/* 校园网双模接入的通用界面组件。 */
+/* 校园网双模接入的通用界面组件（对齐 OpenWrt/ImmortalWrt 25.12 LuCI cbi-* 规范）。 */
 
 function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
@@ -15,6 +15,24 @@ function radioMetrics(wifi) {
 	var channel = Number(wifi.channel) > 0 ? wifi.channel : '—';
 	var signal = typeof wifi.signal === 'number' && wifi.signal !== 0 ? wifi.signal + ' dBm' : '—';
 	return '信道 ' + channel + ' · ' + signal;
+}
+
+// 兼容旧样式缩写，统一映射为原生 LuCI cbi-button 类名。
+function mapButtonClasses(variant) {
+	var out = ['cbi-button'];
+	if (!variant) return out.join(' ');
+	var map = {
+		'is-primary': 'cbi-button-apply',
+		'is-danger': 'cbi-button-remove',
+		'is-ghost': 'cbi-button-neutral',
+		'is-sm': 'cp-btn-sm'
+	};
+	String(variant).trim().split(/\s+/).forEach(function(tok) {
+		if (!tok) return;
+		var mapped = map[tok] || tok;
+		if (out.indexOf(mapped) < 0) out.push(mapped);
+	});
+	return out.join(' ');
 }
 
 return baseclass.extend({
@@ -96,7 +114,7 @@ return baseclass.extend({
 			]);
 		}
 
-		// 扫描期间锁定射频，避免把上一个频段的结果填入当前出口。
+		// 扫描期间锁定射频，避免把上一个频段的结果填入当前出口；遇到无线重载时自动重试一次。
 		var scanButton = this.btn('扫描热点', function() {
 			radio.disabled = true;
 			results.textContent = '正在扫描…';
@@ -117,7 +135,7 @@ return baseclass.extend({
 			}).catch(function(err) {
 				results.textContent = Copy.error(err.code, Copy.error('scan_failed'));
 			}).finally(function() { radio.disabled = false; });
-		});
+		}, 'cbi-button-action');
 		function syncRadio() {
 			scanButton.disabled = available.indexOf(radio.value) < 0;
 			results.textContent = scanButton.disabled ? Copy.error('wireless_unavailable') : '';
@@ -130,7 +148,7 @@ return baseclass.extend({
 		syncRadio();
 
 		return {
-			el: E('div', { 'class': 'cp-form cp-wifi-editor' }, [
+			el: E('div', { 'class': 'cp-wifi-editor' }, [
 				self.field('无线频段', E('div', { 'class': 'cp-field-inline' }, [radio, scanButton])),
 				// 列表独占弹窗宽度，给长 SSID 留出可读空间。
 				results,
@@ -315,28 +333,34 @@ return baseclass.extend({
 		return E('span', { 'class': 'cp-icon-badge is-op-' + tone, title: tip, 'aria-label': tip }, [svg]);
 	},
 
+	// 原生 LuCI 按钮：支持直接传 cbi-button-* 类名，自动兼容历史 variant。
 	btn: function(label, onClick, variant, attrs) {
-		var cls = 'cp-btn' + (variant ? ' ' + variant : '');
-		var a = Object.assign({ type: 'button', 'class': cls }, attrs || {});
+		var extra = attrs && attrs['class'] ? (' ' + attrs['class']) : '';
+		var a = Object.assign({ type: 'button' }, attrs || {});
+		a['class'] = mapButtonClasses(variant) + extra;
 		if (typeof onClick === 'function') {
 			a.click = ui.createHandlerFn(null, onClick);
 		}
 		return E('button', a, label);
 	},
 
+	// 原生 LuCI 复选框结构（.cbi-checkbox），自动随 Argon / Bootstrap 主题渲染。
 	toggle: function(checked, onChange, labelText, disabled) {
-		var input = E('input', { type: 'checkbox', disabled: disabled ? '' : null });
+		var id = this.genId('cp_chk_');
+		var input = E('input', { id: id, type: 'checkbox', disabled: disabled ? '' : null });
 		input.checked = !!checked;
 		if (typeof onChange === 'function') {
 			input.addEventListener('change', function() { onChange(input.checked); });
 		}
-		var nodes = [input, E('span', { 'class': 'cp-switch-track' })];
-		if (labelText) nodes.push(E('span', {}, labelText));
-		var el = E('label', { 'class': 'cp-switch' + (disabled ? ' is-disabled' : '') }, nodes);
+		var box = E('span', { 'class': 'cbi-checkbox' }, [input, E('label', { 'for': id })]);
+		var nodes = [box];
+		if (labelText) nodes.push(E('label', { 'for': id, 'class': 'cp-check-text' }, labelText));
+		var el = E('span', { 'class': 'cp-check' + (disabled ? ' is-disabled' : '') }, nodes);
 		el._setChecked = function(v) { input.checked = !!v; };
 		return el;
 	},
 
+	// 分段选择器：直接使用原生 cbi-button 按钮组，自动跟随当前主题主色。
 	segmented: function(options, currentValue, onChange, allDisabled) {
 		var wrap = E('div', { 'class': 'cp-seg', role: 'radiogroup' });
 		var buttons = [];
@@ -344,7 +368,7 @@ return baseclass.extend({
 		function update(val) {
 			buttons.forEach(function(item) {
 				var active = String(item.value) === String(val);
-				item.el.classList.toggle('is-active', active);
+				item.el.className = 'cbi-button cp-btn-sm ' + (active ? 'cbi-button-apply is-active' : 'cbi-button-neutral');
 				item.el.setAttribute('aria-checked', active ? 'true' : 'false');
 			});
 		}
@@ -353,7 +377,7 @@ return baseclass.extend({
 			var isOff = !!(allDisabled || opt.disabled);
 			var b = E('button', {
 				type: 'button',
-				'class': 'cp-seg-btn',
+				'class': 'cbi-button cp-btn-sm cbi-button-neutral',
 				role: 'radio',
 				title: opt.disabledReason || '',
 				disabled: isOff ? '' : null,
@@ -372,29 +396,49 @@ return baseclass.extend({
 		return wrap;
 	},
 
+	// 原生 LuCI 表单行：.cbi-value > .cbi-value-title + .cbi-value-field (+ .cbi-value-description)。
 	field: function(label, control, note) {
-		var children = Array.isArray(control) ? control : [control];
-		if (note) children.push(E('div', { 'class': 'cp-muted' }, note));
-		return E('div', { 'class': 'cp-field' }, [
-			E('div', { 'class': 'cp-field-label' }, label),
-			E('div', { 'class': 'cp-field-ctrl' }, children)
+		var ctrlNodes = Array.isArray(control) ? control.slice() : [control];
+		var fieldChildren = [E('div', { 'class': 'cp-ctrl-stack' }, ctrlNodes)];
+		if (note) fieldChildren.push(E('div', { 'class': 'cbi-value-description' }, note));
+		return E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, label),
+			E('div', { 'class': 'cbi-value-field' }, fieldChildren)
 		]);
 	},
 
 	textInput: function(value, attrs) {
-		return E('input', Object.assign({
+		var a = Object.assign({
 			type: 'text',
 			value: value == null ? '' : String(value)
-		}, attrs || {}));
+		}, attrs || {});
+		a['class'] = a['class'] ? ('cbi-input-text ' + a['class']) : 'cbi-input-text';
+		return E('input', a);
 	},
 
 	select: function(value, choices, attrs) {
-		return E('select', attrs || {}, choices.map(function(c) {
+		var a = Object.assign({}, attrs || {});
+		a['class'] = a['class'] ? ('cbi-input-select ' + a['class']) : 'cbi-input-select';
+		return E('select', a, choices.map(function(c) {
 			return E('option', {
 				value: c[0],
 				selected: String(c[0]) === String(value) ? '' : null
 			}, c[1]);
 		}));
+	},
+
+	// 原生 LuCI 表格结构（table.table.cbi-section-table + tr.tr.table-titles）。
+	table: function(headers, tbody) {
+		return E('div', { 'class': 'cp-table-wrap' }, [
+			E('table', { 'class': 'table cbi-section-table' }, [
+				E('thead', {}, [
+					E('tr', { 'class': 'tr table-titles' }, headers.map(function(h) {
+						return E('th', { 'class': 'th' }, h);
+					}))
+				]),
+				tbody
+			])
+		]);
 	},
 
 	fold: function(title, bodyNodes, open) {
@@ -406,13 +450,17 @@ return baseclass.extend({
 		]);
 	},
 
+	// 原生 LuCI 区块容器（.cbi-section + h3 + .cbi-section-node）。
 	card: function(title, bodyNodes, headRight, flush) {
-		var head = E('div', { 'class': 'cp-card-head' }, [
-			E('h3', { 'class': 'cp-card-title' }, title)
-		].concat(headRight ? [E('div', { 'class': 'cp-row-actions' }, Array.isArray(headRight) ? headRight : [headRight])] : []));
-		return E('section', { 'class': 'cp-card' }, [
+		var head = headRight
+			? E('div', { 'class': 'cp-section-head' }, [
+				E('h3', {}, title),
+				E('div', { 'class': 'cp-row-actions' }, Array.isArray(headRight) ? headRight : [headRight])
+			])
+			: E('h3', {}, title);
+		return E('div', { 'class': 'cbi-section cp-section' }, [
 			head,
-			E('div', { 'class': 'cp-card-body' + (flush ? ' is-flush' : '') }, bodyNodes)
+			E('div', { 'class': 'cbi-section-node' + (flush ? ' cp-flush' : '') }, bodyNodes)
 		]);
 	},
 

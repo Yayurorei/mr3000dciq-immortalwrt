@@ -58,7 +58,7 @@ function check(result, saving) {
 	var err = new Error(message);
 	err.field = field;
 	// 服务操作在写入配置之后执行，失败时也应清空已提交的密钥。
-	err.committed = saving && (code === 'service' || result && result.committed === true);
+	err.committed = saving && (code === 'service' || (result && result.committed === true));
 	throw err;
 }
 
@@ -73,8 +73,10 @@ return baseclass.extend({
 		}, rpcFailure);
 	},
 
-	save: function(config) {
-		return save(JSON.stringify(config)).then(function(data) { return check(data, true); }, rpcFailure);
+	// apply 默认为 true（保存并应用）；传 false 时仅写入 UCI 与防火墙配置而不重启服务。
+	save: function(config, apply) {
+		var payload = Object.assign({}, config, { apply: apply !== false });
+		return save(JSON.stringify(payload)).then(function(data) { return check(data, true); }, rpcFailure);
 	},
 
 	action: function(name) {

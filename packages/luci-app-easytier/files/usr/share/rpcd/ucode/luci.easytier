@@ -167,6 +167,7 @@ function save(request) {
 
 	// 保留常规配置，清除上一种启动方式的入口，防止多个来源同时生效。
 	let cfg = public_config(raw);
+	let should_apply = true;
 	cfg.mode = form.mode;
 	if (cfg.mode != 'toml')
 		cfg.config_file = '';
@@ -175,6 +176,12 @@ function save(request) {
 	for (let key, value in form) {
 		if (key == 'mode')
 			continue;
+		if (key == 'apply') {
+			if (type(value) != 'bool')
+				return failure('invalid', key);
+			should_apply = value;
+			continue;
+		}
 		if (key == 'keep_secret') {
 			if (type(value) != 'bool')
 				return failure('invalid', key);
@@ -232,6 +239,9 @@ function save(request) {
 	let problem = apply_firewall(uci, cfg, () => uci.commit('easytier'));
 	if (problem)
 		return failure(problem);
+	// 仅保存模式（LuCI 标准「保存」按钮）不重启运行中的 easytier 服务。
+	if (!should_apply)
+		return { ok: true, applied: false };
 	return service(cfg.enabled == '1' ? 'restart' : 'stop');
 }
 

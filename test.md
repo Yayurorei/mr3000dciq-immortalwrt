@@ -2,6 +2,26 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列（已清理过时中间调试与旧版失败记录）。
 
+## 三 LuCI 应用 25.12 规范改造 9 项缺陷定向复验与实机热部署（2026-12-31 11:44）· PASS
+
+- **范围与结论**：仅定向复验 `11:33` 审计检出的 **3 P0 + 2 P1 + 4 P2** 修复与 4 个改动 JS 文件的静态门禁（已通过项直接复用，未重复测试），并热部署至 `192.168.1.1` 联调。**9/9 复验 + 实机验证全部 PASS**。
+- **P0/P1 复验**：`easytier/sections.js` `appendToDynamicList` 改为 `widget.setValue(current.concat(added))`（含去重/空输入保护与 `widget.node` 兜底，两快捷按钮反馈正常）；`easytier/overview.js` `saveConfig()` 与 `tailscale/overview.js` `handleSaveApply`/`handleSave` 均改用 `checkDepends() + parse()`，顶部状态栏在提交与失败时绝不被销毁，且 `easytier` 校验失败仅走中文通知不弹英文 `Save error` 框；`easytier/sections.js` `addOption()` 已设 `o.retain = true`，切换 `toml`/`server` 保存不抹除 `uci` 草稿。
+- **P2 与门禁复验**：`easytier/sections.js` `syncModel` 已跳过 `.` 前缀内部键、`mtu` 收紧为 `and(uinteger,range(1280,1500))`；`tailscale/overview.js` `cbi-tab-active` 监听已加捕获参数 `true`；`campus-portal/overview-v25.js` 总览容量优先取 `cfgO.download_mbps`/`upload_mbps` 且两仓 SHA256 完全一致（`57EE24F6...`）；4 个改动 JS 文件 `node --check` 全过且 `0 CRLF`。
+- **实机联调（`192.168.1.1`）**：热部署 28 文件并清理 3 个旧资源文件、清 LuCI 缓存并重启 `rpcd`；`luci.tailscale`（新增 `save_prefs`、`Running`、`netfilter_mode=off`、`hnat_bypass=1`、7 节点）、`luci.easytier`（5 RPC、`2.7.2` 缓存耗时 `0.01s`、`hnat_bypass=1`）、`campus-portal`（`2/2 healthy`、`hqos_status 100/100M 85%`）全部正常，16/16 静态 JS/CSS 返回 `HTTP 200`。
+
+## 三 LuCI 应用 25.12 原生标准规范改造独立代码审计（2026-12-31 11:33）· FAIL
+
+- **范围与总体结论**：定向审计 `luci-app-tailscale` / `luci-app-easytier` / `luci-app-campus-portal` 改造文件，并对照 OpenWrt `openwrt-25.12` 上游 `form.js`/`ui.js`/`luci.js` 源码逐项核验。静态门禁全绿（13/13 JS `node --check`、6/6 JSON、0 CRLF、CSS 括号闭合、全仓零死引用）。总体 **FAIL**：检出 **P0 阻塞 3 项**、**P1 高优 2 项**、**P2 建议 4 项**（`luci-app-campus-portal` 无 P0/P1，仅 1 项 P2）。
+- **P0（阻塞，须修复后再部署）**：
+  1. `luci-app-easytier` `easytier/sections.js:199-203`：`appendToDynamicList` 调用 `widget.addItem(val, val, true)` 参数签名错误；25.12 `ui.DynamicList.prototype.addItem(dl, value, text, flash)` 第 1 参数为容器 DOM 节点 `widget.node`，传入字符串必然抛 `TypeError: dl.querySelectorAll is not a function`，导致「添加公共节点模板」与「填入本机局域网网段」两按钮 100% 崩溃（应改为 `widget.setValue(current.concat(added))` 或传入 `widget.node`）。
+  2. `luci-app-easytier` `view/easytier/overview.js:80-83,172`：`saveConfig()` 调用 `formCtrl.map.save()`，25.12 `CBIMap.save()` 末尾会执行 `renderContents()` → `dom.content(mapEl, null)` 清空 `mapNode`，而 `saveConfig()` 未重新 `attachLayout()`，导致点击「保存」/「保存并应用」后顶部「运行状态」与启停按钮栏直接消失且 `config_file` 监听丢失（建议改用 `map.checkDepends(); map.parse()` 或将 `summary.el` 置于 `mapNode` 外部）。
+  3. `luci-app-tailscale` `view/tailscale/overview.js:116-123,242,290-296,307,352-357`：`handleSaveApply`/`handleSave` 调用 `map.save(null, true)` 同样触发 `dom.content(mapEl, null)` 摘除 `this._statusView.element`，导致 RPC 执行期间状态栏消失，且任意 RPC 失败进入 `catch` 后状态区与警告条永久丢失直至重置/刷新（建议改用 `map.checkDepends(); await map.parse()` 或将 `_statusView.element` 移出 `mapEl`）。
+- **P1（高优修复）**：
+  1. `luci-app-easytier` `view/easytier/overview.js:172,206`：`formCtrl.map.save()` 未传 `silent=true`，校验失败时会弹出 LuCI 英文 `Save error` 模态框 + 中文通知双层报错（改用 `map.parse()` 可一并根治）。
+  2. `luci-app-easytier` `easytier/sections.js:251-540`：按 `mode` 条件隐藏的 `uci`/`toml`/`server` 字段未设 `o.retain = true`，25.12 `parse()` 对未激活字段执行 `remove()` 会删除前端 `mapData.main` 中的全部 UCI 草稿并在 `renderContents()` 后清空表单，切回 `uci` 保存将抹除原有配置。
+- **P2（建议优化）**：① `easytier/sections.js:139-145` `syncModel` 删除了 `CBIJSONConfig` 注入的 `.anonymous`/`.name`/`.type`/`.index` 元数据键，应跳过 `.` 开头键；② `view/tailscale/overview.js:82-84` `cbi-tab-active` 监听未传捕获参数 `true`，刷新恢复至日志页签时首帧不立即拉取日志；③ `view/campus-portal/overview-v25.js:1416-1417` `applyStatus` 优先取守护进程旧 `o.download_mbps` 覆盖 `cfgO.download_mbps`，仅改流控出口容量后总览分母未即时刷新；④ `easytier/sections.js:492` `mtu` `datatype` 建议收紧为 `and(uinteger,range(1280,1500))`。
+- **核验通过项**：25.12 `CBIMap.reset()` 存在且可用；前后端 RPC 字段/类型 100% 对齐；5s 轮询不覆写表单且离页自动清理；`luci.tailscale` `save_prefs` 不接收 `auth_key`/零原始 UCI ACL/`netfilter_mode='off'` 保留；`luci.easytier` `apply:false` 不重启且保留 `cached_version`/`out.seek(0)`/`rtnl.const.*`/`logs()` 脱敏；`luci-app-campus-portal` 统一底部保存栏、仅改流控免无线重载、联合提交校验拦截与回滚、同步重置及 4 列 `.cp-hotspot`/`prepare_wireless`/`waitForRouter()`/LAN IP 下拉白名单/L1 与 L2–L4 丢包区分全部通过。
+
 ## EasyTier / Tailscale 全功能中文极简 UI 实机联调与 P1 修复验证（2026-12-31 10:56）· PASS
 
 - **P1/P2 修复**：收紧 `easytier/validate.uc` 中 `machine_id` 与 `dev_name` 禁止 `-` 开头，`init.d/easytier` 改为 `--config-server=` / `--machine-id=` / `--rpc-portal=` 等号连写消除 `clap` flag 注入风险；修正 `easytier/overview.js` TOML 校验文案重复与 `luci.easytier` `logs()` 脱敏 `config_server`。

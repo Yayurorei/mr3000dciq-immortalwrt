@@ -83,6 +83,11 @@ return baseclass.extend({
 		'login_server', 'exit_node', 'exit_node_allow_lan_access', 'snat_subnet_routes',
 		'advertise_tags', 'shields_up', 'ssh', 'netfilter_mode', 'auth_key', 'reset'
 	]),
+	savePrefs: declare('save_prefs', [
+		'accept_routes', 'accept_dns', 'advertise_routes', 'advertise_exit_node', 'hostname',
+		'login_server', 'exit_node', 'exit_node_allow_lan_access', 'snat_subnet_routes',
+		'advertise_tags', 'shields_up', 'ssh', 'netfilter_mode'
+	]),
 	down: declare('down'),
 	logout: declare('logout'),
 	saveDaemon: declare('save_daemon', [

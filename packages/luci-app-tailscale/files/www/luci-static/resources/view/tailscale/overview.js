@@ -1,344 +1,383 @@
 'use strict';
+'require form';
 'require view';
+'require ui';
 'require poll';
 'require tailscale.api as api';
-'require tailscale.components as C';
-'require tailscale.settings as settings';
+'require tailscale.status as S';
 'require tailscale.diagnostics as diagnostics';
+'require tailscale.form as tsForm';
 
-const backendLabels = {
-	Running: '已连接', Stopped: '已断开', Starting: '连接中',
-	Unavailable: '服务不可用',
-	NeedsLogin: '需要登录', NeedsMachineAuth: '等待设备批准',
-	NoState: '尚未就绪', InUseOtherUser: '其他用户正在使用'
-};
-
-function stateText(s) {
-	if (!s.installed) return '未安装';
-	if (!s.running) return '服务已停止';
-	return backendLabels[s.backend_state] || '等待连接';
+function notify(message, type) {
+	ui.addNotification(null, E('p', {}, [ S.label('span', message) ]), type || 'info');
 }
 
-function metrics(s, peers) {
-	const local = s.self || {};
-	const ips = C.addresses(local);
-	const online = peers.filter(peer => peer.online).length + (local.online ? 1 : 0);
-	const total = peers.length + (s.self ? 1 : 0);
-	return [
-		C.kpi('服务与连接', s.running ? '运行中' : (s.installed ? '已停止' : '未安装'),
-			stateText(s) + ' · ' + (s.enabled ? '开机自启' : '手动启动')),
-		C.kpi('本机 Tailscale IP', ips[0] || '—', C.hostname(local)),
-		C.kpi('在线节点', online + ' / ' + total, s.self ? '含本机' : '远端节点'),
-		C.kpi('硬件加速与多拨', s.hnat_bypass ? '已检测到 HNAT 旁路' : '未检测到 HNAT 旁路',
-			C.campusStatus(s))
-	];
-}
-
-// 切换时仅隐藏面板，保留未提交的设置、选中的登录链接和日志位置。
-function tabs(panels, change) {
-	const bar = E('div', { 'class': 'ts-tabs', role: 'tablist', 'aria-label': 'Tailscale 管理' });
-	const buttons = panels.map(([title, panel], i) => {
-		const button = C.button(title, () => select(i), 'ts-tab');
-		button.id = 'ts-tab-' + i;
-		button.setAttribute('role', 'tab');
-		button.setAttribute('aria-controls', panel.id = 'ts-panel-' + i);
-		panel.setAttribute('role', 'tabpanel');
-		panel.setAttribute('aria-labelledby', button.id);
-		bar.appendChild(button);
-		return button;
-	});
-	function select(current) {
-		buttons.forEach((button, i) => {
-			button.setAttribute('aria-selected', String(i === current));
-			button.tabIndex = i === current ? 0 : -1;
-			panels[i][1].hidden = i !== current;
-		});
-		change(current);
-	}
-	bar.addEventListener('keydown', ev => {
-		const i = buttons.indexOf(ev.target);
-		const count = buttons.length;
-		const next = { ArrowRight: (i + 1) % count, ArrowLeft: (i + count - 1) % count,
-			Home: 0, End: count - 1 }[ev.key];
-		if (next == null) return;
-		ev.preventDefault();
-		select(next);
-		buttons[next].focus();
-	});
-	select(0);
-	return { bar, select };
-}
-
-// 每个字段独立跟踪编辑，首次启动后仍能读到守护进程返回的真实配置。
-function bindFields(fields) {
-	const edited = new Set();
-	for (const [key, input] of Object.entries(fields)) {
-		input.addEventListener('input', () => edited.add(key));
-		input.addEventListener('change', () => edited.add(key));
-	}
-	function sync(prefs) {
-		for (const [key, input] of Object.entries(fields)) {
-			if (key === 'auth_key' || key === 'reset' || edited.has(key) || document.activeElement === input) continue;
-			const value = prefs[key];
-			if (value == null) continue;
-			if (input.type === 'checkbox') input.checked = !!value;
-			else if (input.value !== String(value)) {
-				if (input.tagName === 'SELECT' && !Array.from(input.options).some(opt => opt.value === value)) {
-					input.selectedIndex = -1;
-					continue;
-				}
-				input.value = value;
-			}
-		}
-	}
-	// 只清除已成功提交且未被继续编辑的字段。
-	sync.saved = values => {
-		for (const key of edited) {
-			const input = fields[key];
-			const value = input.type === 'checkbox' ? input.checked : input.value.trim();
-			if (String(value) === String(values[key])) edited.delete(key);
-		}
+function emptyStatus(errorMsg) {
+	return {
+		_load_error: errorMsg || '',
+		installed: false,
+		running: false,
+		enabled: false,
+		hnat_bypass: false,
+		version: '',
+		backend_state: 'Unavailable',
+		auth_url: '',
+		self: {},
+		peers: [],
+		prefs: {},
+		access_control: {},
+		wan_zones: [],
+		allowed_wan_zones: [],
+		firewall_conflict: false,
+		local_subnets: [],
+		iface: {},
+		campus_pin_detected: false,
+		campus_pin_port: null
 	};
-	return sync;
-}
-
-function readFields(fields) {
-	const values = {};
-	for (const [key, input] of Object.entries(fields)) {
-		if (!input.checkValidity()) {
-			const details = input.closest('details');
-			if (details) details.open = true;
-			input.reportValidity();
-			return null;
-		}
-		if (input.type === 'checkbox') values[key] = input.checked;
-		else if (input.type === 'number') values[key] = input.valueAsNumber;
-		else values[key] = input.value.trim();
-	}
-	return values;
 }
 
 return view.extend({
-	handleSave: null,
-	handleSaveApply: null,
-	handleReset: null,
+	load: function() {
+		return api.status().catch(err => emptyStatus(err && err.message ? err.message : '无法读取服务状态'));
+	},
 
-	render: function() {
+	render: function(initialStatus) {
 		if (!document.getElementById('ts-stylesheet')) {
 			document.head.appendChild(E('link', {
-				id: 'ts-stylesheet', rel: 'stylesheet', href: L.resource('tailscale/style.css')
+				id: 'ts-stylesheet',
+				rel: 'stylesheet',
+				href: L.resource('tailscale/style.css')
 			}));
 		}
 
-		const network = {}, daemon = {}, access = {};
-		const badge = E('span', { role: 'status' }, [ C.pill('读取中') ]);
-		const feedback = E('div', { role: 'status' });
-		const warning = E('div', { role: 'alert', 'class': 'ts-error' });
-		const cards = E('div', { 'class': 'ts-cards' });
-		const login = E('div');
-		const nodes = E('div', { 'class': 'ts-nodes' });
-		let state = null, busy = false, generation = 0;
-		let lastLogin = null, pendingUrl = '', lastNodes = '';
+		const readonly = !L.hasViewPermission();
+		const self = this;
 
-		const start = C.button('启动', () => service('start', '启动'));
-		const stop = C.button('停止', () => service('stop', '停止'));
-		const restart = C.button('重启', () => service('restart', '重启'));
-		const up = C.button('连接', reconnect, 'ts-primary');
-		up.title = '使用已保存的组网设置连接';
-		const down = C.button('断开', () => confirm('断开', () => api.down()));
-		const logout = C.button('注销', () => confirm('注销', () => api.logout()), 'ts-danger');
-		const config = settings.create(network, daemon, access, connect, save, saveAccess);
-		const diag = diagnostics.create();
-		const readonly = L.hasViewPermission() === false;
-		const syncNetwork = bindFields(network);
-		const syncDaemon = bindFields(daemon);
-		const syncAccess = bindFields(access);
-		const version = C.label('span', '', 'ts-note');
-		const overview = E('div', { 'class': 'ts-stack' }, [
-			E('div', { 'class': 'ts-row ts-toolbar' }, [ start, stop, restart, up, down, logout ]),
-			cards, login,
-			E('section', { 'class': 'ts-panel' }, [ C.label('h3', '节点列表'), nodes ])
-		]);
-		let logsVisible = false;
-		const nav = tabs([
-			[ '总览与节点', overview ], [ '子网与组网设置', config.element ], [ '接口与日志', diag.element ]
-		], current => {
-			logsVisible = current === 2;
-			if (logsVisible) diag.refreshLogs();
+		this._readonly = readonly;
+		this._state = initialStatus;
+		this._initialSynced = !initialStatus._load_error;
+		this._busy = false;
+		this._generation = 0;
+		this._pendingUrl = '';
+		this._activeTab = 'subnet';
+		this._baseline = tsForm.buildBaseline(initialStatus);
+
+		this._peersView = S.createPeersView();
+		this._diagView = diagnostics.create();
+		this._statusView = S.createStatusSection({
+			service: (action, title) => self._runService(action, title),
+			reconnect: () => self._reconnect(),
+			down: () => self._confirmAndRun('断开', '断开后将暂停 Tailscale 组网连接，可能中断通过组网建立的管理会话，确定继续吗？', () => api.down()),
+			logout: () => self._confirmAndRun('注销', '注销会移除本机登录凭据，之后需要重新授权，且可能中断组网连接，确定继续吗？', () => api.logout())
+		}, readonly);
+
+		this._formHost = E('div', { 'class': 'ts-form-host' });
+		this._root = E('div', { 'class': 'ts-view' }, [ this._formHost ]);
+
+		// 监听原生 LuCI 标签页切换，记录当前页并在切入「接口与日志」时立即刷新日志。
+		const onTabChange = tab => {
+			if (!tab) return;
+			self._activeTab = tab;
+			if (tab === 'diagnostics')
+				self._diagView.refreshLogs();
+		};
+		this._root.addEventListener('cbi-tab-active', ev => {
+			onTabChange(ev && ev.detail && ev.detail.tab);
+		}, true);
+		this._root.addEventListener('click', ev => {
+			const li = ev.target && ev.target.closest ? ev.target.closest('.cbi-tabmenu li[data-tab]') : null;
+			if (li) onTabChange(li.getAttribute('data-tab'));
 		});
-		const root = E('div', { 'class': 'ts-app' }, [
-			E('div', { 'class': 'ts-row' }, [ C.label('h2', 'Tailscale'), badge, version ]),
-			nav.bar, warning, feedback, overview, config.element, diag.element
-		]);
 
-		function updateButtons() {
-			const locked = readonly || busy || !state || !state.installed;
-			const running = !!(state && state.running);
-			start.disabled = locked || running;
-			up.disabled = locked;
-			stop.disabled = restart.disabled = logout.disabled = locked || !running;
-			down.disabled = locked || !running || state.backend_state === 'Stopped';
-			config.element.querySelectorAll('input, select').forEach(input => {
-				input.disabled = readonly || !state || !state.installed;
-			});
-			root.querySelectorAll('.ts-action').forEach(btn => { btn.disabled = locked; });
-			root.setAttribute('aria-busy', String(busy));
-		}
+		this._paintStatus(initialStatus);
+		if (initialStatus._load_error)
+			this._statusView.setWarning('初次读取状态失败，稍后自动重试：' + initialStatus._load_error);
 
-		// 同一链接保留原来的输入框，方便选中和复制。
-		function showLogin(url) {
-			if (url === lastLogin) return;
-			lastLogin = url;
-			if (url === null) login.replaceChildren();
-			else login.replaceChildren(C.loginBanner(url, reconnect));
-			updateButtons();
-		}
-
-		function paint(s) {
-			state = s;
-			const peers = Array.isArray(s.peers) ? s.peers : Object.values(s.peers || {});
-			const self = s.self && (s.self.hostname || s.self.dns_name || C.addresses(s.self).length || s.self.online)
-				? s.self : null;
-			const tone = s.running && s.backend_state === 'Running' ? 'ts-ok' : 'ts-warn';
-			const status = stateText(s);
-			if (badge.textContent !== status) badge.replaceChildren(C.pill(status, tone));
-			cards.replaceChildren(...metrics({ ...s, self }, peers));
-			if (s.running && s.backend_state === 'NeedsLogin') {
-				if (s.auth_url) pendingUrl = '';
-				showLogin(s.auth_url || pendingUrl || '');
-			} else if (!s.running || ![ 'Starting', 'Unavailable' ].includes(s.backend_state) || !pendingUrl) {
-				pendingUrl = '';
-				showLogin(null);
-			}
-			const snapshot = JSON.stringify([self, peers]);
-			if (snapshot !== lastNodes) {
-				nodes.replaceChildren(C.nodeTable(self, peers));
-				lastNodes = snapshot;
-			}
-			version.textContent = s.version || '';
-			const ac = s.access_control || {};
-			syncAccess({ ac_ts_to_lan: ac.ts_to_lan, ac_lan_to_ts: ac.lan_to_ts,
-				ac_ts_to_wan: ac.ts_to_wan, ac_masq: ac.masq });
-			config.update(s);
-			diag.update(s);
-			syncNetwork(s.prefs || {});
-			syncDaemon({ ...s.prefs, autostart: s.enabled });
-			updateButtons();
-		}
-
-		// 操作开始前发出的轮询结果不得覆盖新状态。
-		async function refresh() {
-			const id = ++generation;
-			try {
-				const s = await api.status();
-				if (id !== generation) return;
-				paint(s);
-				warning.textContent = '';
-			} catch (err) {
-				if (id !== generation) return;
-				if (!state) badge.replaceChildren(C.pill('读取失败', 'ts-warn'));
-				warning.textContent = '状态更新失败，稍后自动重试。' + (err.message || '');
-			}
-		}
-
-		async function execute(title, action) {
-			if (busy) return;
-			busy = true;
-			generation++;
-			updateButtons();
-			feedback.className = 'ts-note';
-			feedback.textContent = '正在' + title + '…';
-			try {
-				const result = await action();
-				feedback.textContent = title + '成功。';
-				if (result.backend_state) {
-					pendingUrl = result.auth_url || '';
-					if (result.backend_state === 'NeedsLogin' || pendingUrl) {
-						showLogin(pendingUrl);
-						nav.select(0);
-						feedback.textContent = '请通过下方链接完成登录。';
-					}
-				}
-			} catch (err) {
-				feedback.className = 'ts-error';
-				feedback.textContent = title + '失败。' + (err.message || '请稍后重试。');
-			} finally {
-				await refresh();
-				busy = false;
-				updateButtons();
-			}
-		}
-
-		function confirm(title, action) {
-			let message = '';
-			if (title === '注销') message = '注销会移除本机登录凭据，之后需要重新授权。';
-			if (title === '保存访问控制') message = '保存后会重载防火墙。';
-			if (title === '保存守护进程设置') message = '修改守护进程参数会重启运行中的服务。';
-			C.confirmAction(title, message + '操作可能中断通过 Tailscale 建立的管理连接，确定继续吗？',
-				() => execute(title, action));
-		}
-
-		function service(action, title) {
-			const call = () => api.service(action);
-			if (action === 'start') execute(title, call);
-			else confirm(title, call);
-		}
-
-		// 总览只使用已保存的组网设置，不读取其他标签页中的密钥或草稿。
-		function reconnect() {
-			execute('连接', () => api.up());
-		}
-
-		function connect() {
-			function submit() {
-				if (busy) return;
-				const values = readFields(network);
-				if (!values) return;
-				network.auth_key.value = '';
-				network.reset.checked = false;
-				execute('连接', async () => {
-					const result = await api.up(values);
-					syncNetwork.saved(values);
-					return result;
-				});
-			}
-			if (network.reset.checked)
-				C.confirmAction('重置并连接', '未指定的组网参数将恢复默认值，可能影响当前连接。', submit);
-			else submit();
-		}
-
-		function save() {
-			const values = readFields(daemon);
-			if (values) confirm('保存守护进程设置', async () => {
-				const result = await api.saveDaemon(values);
-				syncDaemon.saved(values);
-				return result;
-			});
-		}
-
-		function saveAccess() {
-			const values = readFields(access);
-			if (values) confirm('保存访问控制', async () => {
-				const result = await api.saveAccess(values);
-				syncAccess.saved(values);
-				return result;
-			});
-		}
-
-		// LuCI 可能在挂载前触发首次轮询。首次请求也走同一入口，避免并发读取。
-		let mounted = false, reading = false, lastRead = 0;
-		function tick() {
-			if (root.isConnected) mounted = true;
+		// 5 秒静默轮询：仅更新顶部运行状态、节点表、接口流量与只读提示，绝不覆写表单输入。
+		let mounted = false, polling = false, lastPoll = 0;
+		const tick = () => {
+			if (self._root.isConnected) mounted = true;
 			else if (mounted) return poll.remove(tick);
-			if (busy || reading || Date.now() - lastRead < 4000) return;
-			lastRead = Date.now();
-			if (logsVisible) diag.refreshLogs();
-			reading = true;
-			return refresh().finally(() => { reading = false; });
+			if (self._busy || polling || Date.now() - lastPoll < 4000) return;
+			lastPoll = Date.now();
+			if (self._diagView.element.offsetParent !== null)
+				self._diagView.refreshLogs();
+			polling = true;
+			return self._refreshStatus(true).finally(() => { polling = false; });
+		};
+
+		return this._mountForm(initialStatus).then(() => {
+			poll.add(tick, 5);
+			return this._root;
+		});
+	},
+
+	_mountForm: function(statusObj, targetTab) {
+		const readonly = this._readonly || !statusObj.installed;
+		this._formBundle = tsForm.create(statusObj, this._peersView, this._diagView, readonly);
+		this._baseline = tsForm.buildBaseline(statusObj);
+
+		return this._formBundle.map.render().then(mapEl => {
+			// 将顶部运行状态区插在 cbi-map 标题描述之后、标签页配置段之前，呈现原生 LuCI 视觉层次。
+			const firstSection = mapEl.querySelector('.cbi-section');
+			if (firstSection)
+				mapEl.insertBefore(this._statusView.element, firstSection);
+			else
+				mapEl.appendChild(this._statusView.element);
+
+			this._formHost.replaceChildren(mapEl);
+			this._formBundle.updateLiveInfo(statusObj);
+
+			if (targetTab && targetTab !== 'subnet') {
+				const tabLink = mapEl.querySelector('.cbi-tabmenu li[data-tab="' + targetTab + '"] a');
+				if (tabLink) tabLink.click();
+			}
+			return mapEl;
+		});
+	},
+
+	_paintStatus: function(s) {
+		this._state = s;
+		if (s.running && s.backend_state === 'NeedsLogin') {
+			if (s.auth_url)
+				this._pendingUrl = '';
+		} else if (!s.running || ![ 'Starting', 'Unavailable' ].includes(s.backend_state)) {
+			this._pendingUrl = '';
 		}
-		updateButtons();
-		poll.add(tick, 5);
-		tick();
-		return root;
+
+		this._statusView.update(s, this._pendingUrl);
+		this._peersView.update(s);
+		this._diagView.update(s);
+		if (this._formBundle)
+			this._formBundle.updateLiveInfo(s);
+	},
+
+	_refreshStatus: async function(fromPoll) {
+		const gen = ++this._generation;
+		try {
+			const s = await api.status();
+			if (gen !== this._generation) return s;
+			this._paintStatus(s);
+			this._statusView.setWarning(s.installed ? '' : '未检测到 Tailscale 二进制文件（/usr/sbin/tailscale 或 /usr/sbin/tailscaled）。');
+			// 若首次加载失败导致空表单，待首次轮询成功时自动回填真实配置。
+			if (fromPoll && !this._initialSynced) {
+				this._initialSynced = true;
+				await this._mountForm(s, this._activeTab);
+			}
+			return s;
+		} catch (err) {
+			if (gen !== this._generation) return null;
+			this._statusView.setWarning('状态更新失败，稍后自动重试。' + (err && err.message ? err.message : ''));
+			return null;
+		}
+	},
+
+	_executeRuntimeAction: async function(title, action) {
+		if (this._busy) return;
+		this._busy = true;
+		this._generation++;
+		this._statusView.setBusy(true);
+		try {
+			const res = await action();
+			if (res && res.backend_state) {
+				this._pendingUrl = res.auth_url || '';
+				if (res.backend_state === 'NeedsLogin' || this._pendingUrl) {
+					this._statusView.showLoginUrl(this._pendingUrl);
+					notify('请通过顶部登录链接完成 Tailscale 授权。', 'info');
+				} else {
+					notify(title + '成功。', 'info');
+				}
+			} else {
+				notify(title + '成功。', 'info');
+			}
+		} catch (err) {
+			notify(title + '失败：' + (err && err.message ? err.message : '请稍后重试。'), 'danger');
+		} finally {
+			await this._refreshStatus(false);
+			this._busy = false;
+			this._statusView.setBusy(false);
+		}
+	},
+
+	_confirmAndRun: function(title, message, action) {
+		S.confirmAction(title, message, () => this._executeRuntimeAction(title, action));
+	},
+
+	_runService: function(action, title) {
+		const call = () => api.service(action);
+		if (action === 'start')
+			this._executeRuntimeAction(title, call);
+		else
+			this._confirmAndRun(title, '此操作可能中断通过 Tailscale 建立的管理连接，确定继续吗？', call);
+	},
+
+	// 顶部快捷「连接」仅按已保存偏好重连，不读取表单未提交的草稿或密钥。
+	_reconnect: function() {
+		this._executeRuntimeAction('连接', () => api.up());
+	},
+
+	// ==================== LuCI 标准底部操作栏 ====================
+
+	handleSaveApply: async function(ev, mode) {
+		if (this._busy) return;
+		if (!this._state || !this._state.installed) {
+			notify('Tailscale 未安装或服务状态未就绪，无法保存并应用。', 'danger');
+			return;
+		}
+
+		// 使用 checkDepends() + parse() 校验并写回内存，避免 map.save() 清空 DOM 导致状态栏在提交或失败时消失。
+		try {
+			this._formBundle.map.checkDepends();
+			await this._formBundle.map.parse();
+		} catch (err) {
+			notify('请先修正表单中标红的无效配置项后再提交。', 'warning');
+			return;
+		}
+
+		const settings = this._formBundle.data.settings;
+		const daemon = tsForm.extractDaemon(settings);
+		const access = tsForm.extractAccess(settings);
+		const network = tsForm.extractNetwork(settings);
+		const ephemeral = tsForm.extractEphemeral(settings);
+
+		// 立即清空一次性密钥与重置选项，避免落盘或残留。
+		this._formBundle.clearEphemeral();
+
+		const daemonChanged = !tsForm.shallowEqual(daemon, this._baseline.daemon);
+		const accessChanged = !tsForm.shallowEqual(access, this._baseline.access) ||
+			(this._baseline.accessPartial && access.ac_ts_to_wan);
+
+		this._busy = true;
+		this._generation++;
+		this._statusView.setBusy(true);
+		const steps = [];
+
+		try {
+			if (daemonChanged) {
+				await api.saveDaemon(daemon);
+				this._baseline.daemon = daemon;
+				steps.push('守护进程');
+			}
+			if (accessChanged) {
+				await api.saveAccess(access);
+				this._baseline.access = access;
+				this._baseline.accessPartial = false;
+				steps.push('访问控制');
+			}
+
+			const upRes = await api.up({
+				...network,
+				auth_key: ephemeral.auth_key,
+				reset: ephemeral.reset
+			});
+			this._baseline.network = network;
+			steps.push('组网连接');
+
+			const fresh = await this._refreshStatus(false);
+			if (fresh)
+				await this._mountForm(fresh, this._activeTab);
+
+			if (upRes && (upRes.backend_state === 'NeedsLogin' || upRes.auth_url)) {
+				this._pendingUrl = upRes.auth_url || '';
+				this._statusView.showLoginUrl(this._pendingUrl);
+				notify('已应用' + steps.join('、') + '，请通过顶部登录链接完成设备授权。', 'info');
+			} else {
+				notify('已保存并应用（' + steps.join('、') + '）。', 'info');
+			}
+		} catch (err) {
+			const fresh = await this._refreshStatus(false);
+			if (fresh)
+				this._baseline = tsForm.buildBaseline(fresh);
+			notify('保存并应用失败：' + (err && err.message ? err.message : '请检查配置与日志。'), 'danger');
+		} finally {
+			this._busy = false;
+			this._statusView.setBusy(false);
+		}
+	},
+
+	handleSave: async function(ev) {
+		if (this._busy) return;
+		if (!this._state || !this._state.installed) {
+			notify('Tailscale 未安装或服务状态未就绪，无法保存配置。', 'danger');
+			return;
+		}
+
+		try {
+			this._formBundle.map.checkDepends();
+			await this._formBundle.map.parse();
+		} catch (err) {
+			notify('请先修正表单中标红的无效配置项后再保存。', 'warning');
+			return;
+		}
+
+		const settings = this._formBundle.data.settings;
+		const daemon = tsForm.extractDaemon(settings);
+		const access = tsForm.extractAccess(settings);
+		const network = tsForm.extractNetwork(settings);
+		const ephemeral = tsForm.extractEphemeral(settings);
+
+		this._formBundle.clearEphemeral();
+
+		const daemonChanged = !tsForm.shallowEqual(daemon, this._baseline.daemon);
+		const accessChanged = !tsForm.shallowEqual(access, this._baseline.access) ||
+			(this._baseline.accessPartial && access.ac_ts_to_wan);
+
+		this._busy = true;
+		this._generation++;
+		this._statusView.setBusy(true);
+		const steps = [];
+
+		try {
+			if (daemonChanged) {
+				await api.saveDaemon(daemon);
+				this._baseline.daemon = daemon;
+				steps.push('守护进程');
+			}
+			if (accessChanged) {
+				await api.saveAccess(access);
+				this._baseline.access = access;
+				this._baseline.accessPartial = false;
+				steps.push('访问控制');
+			}
+
+			await api.savePrefs(network);
+			this._baseline.network = network;
+			steps.push('组网偏好');
+
+			const fresh = await this._refreshStatus(false);
+			if (fresh)
+				await this._mountForm(fresh, this._activeTab);
+
+			let msg = '配置已保存（' + steps.join('、') + '），未重新触发组网连接。';
+			if (ephemeral.auth_key)
+				msg += '一次性预认证密钥不会写入配置，如需使用请点击「保存并应用」。';
+			notify(msg, 'info');
+		} catch (err) {
+			const fresh = await this._refreshStatus(false);
+			if (fresh)
+				this._baseline = tsForm.buildBaseline(fresh);
+			notify('保存配置失败：' + (err && err.message ? err.message : '请检查配置与日志。'), 'danger');
+		} finally {
+			this._busy = false;
+			this._statusView.setBusy(false);
+		}
+	},
+
+	handleReset: async function(ev) {
+		if (this._busy) return;
+		this._busy = true;
+		this._generation++;
+		this._statusView.setBusy(true);
+		try {
+			const fresh = await api.status();
+			this._paintStatus(fresh);
+			await this._mountForm(fresh, this._activeTab);
+			notify('已重置为当前已保存的配置。', 'info');
+		} catch (err) {
+			notify('重置失败：' + (err && err.message ? err.message : '无法读取当前配置。'), 'danger');
+		} finally {
+			this._busy = false;
+			this._statusView.setBusy(false);
+		}
 	}
 });

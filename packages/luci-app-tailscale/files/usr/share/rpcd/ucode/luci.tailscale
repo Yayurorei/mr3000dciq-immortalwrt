@@ -400,6 +400,21 @@ function runUp(argv, key) {
 	return removed ? reply : failure('key_cleanup');
 }
 
+function savePrefs(args) {
+	let uci = cursor();
+	let prefs = preferences(uci);
+	for (let key in NETWORK)
+		if (args[key] !== null)
+			prefs[key] = args[key];
+	let invalid = validateNetwork(prefs, '');
+	if (invalid)
+		return failure(invalid);
+	let changed = persist(uci, NETWORK, prefs);
+	if (changed === null)
+		return failure('uci_failed');
+	return { ok: true, changed: changed };
+}
+
 function up(args) {
 	let uci = cursor();
 	let prefs = preferences(uci);
@@ -457,6 +472,10 @@ const methods = {
 	},
 	down: { call: () => result(system([ CLI, 'down' ], 8000)) },
 	logout: { call: () => result(system([ CLI, 'logout' ], 8000)) },
+	save_prefs: {
+		args: { ...NETWORK },
+		call: (req) => savePrefs(req.args)
+	},
 	save_daemon: {
 		args: { ...DAEMON_CONFIG, autostart: false },
 		call: (req) => saveDaemon(req.args)

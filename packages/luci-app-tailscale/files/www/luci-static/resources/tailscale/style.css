@@ -1,278 +1,139 @@
-/* 面板沿用 LuCI 的文字和底色，避免覆盖 Argon 的主题选择。 */
-#view:has(> .ts-app),
-.ts-app,
-.ts-app .ts-panel {
+/* 极简辅助样式：控件、卡片、按钮与表格外观全部原生继承 LuCI / Argon 主题。 */
+#view:has(> .ts-view),
+.ts-view,
+.ts-form-host,
+.ts-fullwidth {
 	width: 100%;
 	max-width: 100%;
 	box-sizing: border-box;
 }
 
-.ts-app {
-	--ts-line: color-mix(in srgb, currentColor 15%, transparent);
-	--ts-subtle: color-mix(in srgb, currentColor 3%, transparent);
-	--ts-accent: #2563cb;
-	--ts-good: #14724d;
+.ts-view {
+	--ts-ok: #14724d;
 	--ts-warn: #985006;
 	--ts-danger: #b53136;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 16px;
-	font-size: 14px;
-	line-height: 1.55;
 	font-variant-numeric: tabular-nums;
-	overflow-wrap: anywhere;
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-darkmode="false"]):not([data-theme="light"]) .ts-app {
-		--ts-good: #66dab1;
+	:root:not([data-darkmode="false"]):not([data-theme="light"]) .ts-view {
+		--ts-ok: #66dab1;
 		--ts-warn: #f4bc70;
 		--ts-danger: #ff9498;
 	}
 }
 
-:root[data-darkmode="true"] .ts-app,
-[data-theme="dark"] .ts-app,
-body.dark .ts-app {
-	--ts-good: #66dab1;
+:root[data-darkmode="true"] .ts-view,
+[data-theme="dark"] .ts-view,
+body.dark .ts-view {
+	--ts-ok: #66dab1;
 	--ts-warn: #f4bc70;
 	--ts-danger: #ff9498;
 }
 
-.ts-app * { box-sizing: border-box; min-width: 0; }
-.ts-app > div:empty, .ts-app .ts-stack > div:empty,
-.ts-app [role="tabpanel"][hidden] { display: none; }
-.ts-app .ts-stack { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.ts-app h2, .ts-app h3, .ts-app h4 {
-	color: inherit;
-	margin: 0;
-	padding: 0;
-	font-weight: 600;
-	line-height: 1.4;
-	border: none;
-	background: none;
+.ts-hidden { display: none !important; }
+.ts-muted { opacity: .75; }
+.ts-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ts-warn-text { color: var(--ts-warn); font-weight: 500; }
+
+/* 状态圆点徽标与内联标签 */
+.ts-badge,
+.ts-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 12px;
+	line-height: 1.5;
+	white-space: nowrap;
+	background: color-mix(in srgb, currentColor 11%, transparent);
 }
-.ts-app h2 { font-size: 22px; }
-.ts-app h3 { font-size: 17px; margin-bottom: 16px; }
-.ts-app h4 { font-size: 15px; margin: 22px 0 12px; }
-.ts-app .ts-panel {
-	padding: 20px;
-	border: 1px solid var(--ts-line);
-	border-radius: 12px;
-	background: var(--ts-subtle);
+
+.ts-badge::before {
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
 }
-.ts-app .ts-row, .ts-app .ts-switches {
+
+.ts-badge.ts-ok { color: var(--ts-ok); }
+.ts-badge.ts-warn { color: var(--ts-warn); }
+.ts-badge.ts-danger { color: var(--ts-danger); }
+.ts-tag { margin-left: 6px; }
+
+/* 顶部快捷操作栏与登录横幅 */
+.ts-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.ts-login-banner {
+	margin-top: 12px;
+}
+
+.ts-login-title {
+	margin-bottom: 6px;
+}
+
+.ts-login-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 0 6px;
+}
+
+.ts-login-input {
+	flex: 1 1 280px;
+	min-width: 0;
+}
+
+/* 节点列表、诊断表格与脱敏日志框 */
+.ts-fullwidth {
+	padding: 4px 0;
+}
+
+.ts-empty {
+	text-align: center;
+	padding: 16px 0;
+}
+
+.ts-diag-block + .ts-diag-block {
+	margin-top: 18px;
+}
+
+.ts-diag-header {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px;
+	margin-bottom: 8px;
 }
-.ts-app .ts-header, .ts-app .ts-footer { justify-content: space-between; }
-.ts-app .ts-toolbar { gap: 6px; }
-.ts-app .ts-footer { margin-top: 18px; }
-.ts-app .ts-note { font-size: 13px; opacity: .76; }
-.ts-app .ts-danger, .ts-app .ts-error { color: var(--ts-danger); }
-.ts-app .ts-button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-height: 36px;
-	padding: 6px 13px;
-	margin: 0;
-	background: transparent;
-	color: inherit;
-	border: 1px solid var(--ts-line);
-	border-radius: 7px;
-	box-shadow: none;
-	font: inherit;
-	text-decoration: none;
-	cursor: pointer;
-}
-.ts-app .ts-button.ts-danger { color: var(--ts-danger); }
-.ts-app .ts-button.ts-primary {
-	background: var(--ts-accent);
-	color: #fff;
-	border-color: transparent;
-}
-.ts-app .ts-button:disabled { opacity: .45; cursor: default; }
-.ts-app .ts-button:not(:disabled):hover { box-shadow: inset 0 0 0 1px currentColor; }
-.ts-app :focus-visible { outline: 2px solid #6099f4; outline-offset: 2px; }
 
-.ts-app .ts-tabs {
-	display: flex;
-	border-bottom: 1px solid var(--ts-line);
-}
-.ts-app .ts-tab {
-	padding: 9px 16px;
-	border: 0;
-	border-radius: 0;
-	border-bottom: 2px solid transparent;
-	opacity: .72;
-}
-.ts-app .ts-tab[aria-selected="true"] {
-	opacity: 1;
-	font-weight: 600;
-	border-color: currentColor;
-}
-.ts-app .ts-tab:not(:disabled):hover { box-shadow: none; background: var(--ts-subtle); }
-
-.ts-app .ts-pill, .ts-app .ts-local {
-	display: inline-flex;
-	gap: 6px;
-	align-items: center;
-	font-size: 12px;
-	white-space: nowrap;
-	padding: 3px 9px;
-	border-radius: 20px;
-	background: color-mix(in srgb, currentColor 10%, transparent);
-}
-.ts-app .ts-local { margin-left: 6px; }
-.ts-app .ts-pill::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: currentColor;
-}
-.ts-app .ts-ok { color: var(--ts-good); }
-.ts-app .ts-warn { color: var(--ts-warn); }
-.ts-app .ts-cards, .ts-app .ts-grid {
-	display: grid;
-	gap: 14px;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.ts-app .ts-kpi { display: grid; align-content: start; gap: 5px; padding: 16px; }
-.ts-app .ts-kpi strong { font-size: clamp(17px, 1.45vw, 22px); font-weight: 600; }
-.ts-app .ts-login {
-	display: grid;
-	justify-items: start;
-	gap: 10px;
-	border-color: color-mix(in srgb, var(--ts-accent) 50%, transparent);
-	background: color-mix(in srgb, var(--ts-accent) 9%, transparent);
-}
-.ts-app .ts-login .ts-row { width: 100%; }
-.ts-app .ts-login input[readonly] { flex: 1 1 280px; }
-
-.ts-app .ts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
-.ts-app .ts-switches { margin-top: 18px; gap: 12px 28px; }
-.ts-app .ts-field { display: grid; gap: 5px; align-content: start; }
-.ts-app .ts-field label { margin: 0; font-size: inherit; color: inherit; }
-.ts-app .ts-check { display: flex; gap: 8px; align-items: center; }
-.ts-app .ts-rules { margin-top: 16px; }
-.ts-app .ts-rules .ts-check {
-	display: grid;
-	grid-template-columns: 18px minmax(0, 1fr);
-	gap: 4px 8px;
-}
-.ts-app .ts-check .ts-note { grid-column: 2; }
-.ts-app .ts-check label, .ts-app .ts-check input { cursor: pointer; }
-.ts-app .ts-check input[type="checkbox"] {
-	flex: 0 0 17px;
-	appearance: auto;
-	position: static;
+.ts-diag-header h4 {
 	margin: 0;
-	width: 17px;
-	height: 17px;
-	opacity: 1;
-	accent-color: var(--ts-accent);
 }
-.ts-app input:not([type="checkbox"]), .ts-app select {
-	width: 100%;
-	min-width: 0;
-	max-width: 100%;
-	height: 38px;
-	margin: 0;
-	padding: 6px 10px;
-	font-size: 14px;
-	color: inherit;
-	border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
-	border-radius: 7px;
-	background-color: transparent;
-	box-shadow: none;
+
+.ts-diag-header .btn {
+	margin-left: auto;
 }
-.ts-app select option { color: CanvasText; background: Canvas; }
-.ts-app .ts-advanced {
-	margin-top: 18px;
-	padding: 14px 0;
-	border-block: 1px solid var(--ts-line);
-}
-.ts-app summary { cursor: pointer; font-weight: 600; }
-.ts-app details[open] summary { margin-bottom: 16px; }
-.ts-app .ts-checklist > .ts-row {
-	padding-block: 7px;
-	border-bottom: 1px solid var(--ts-line);
-}
-.ts-app .ts-checklist > .ts-row > :last-child { margin-left: auto; }
-.ts-app .ts-footer h3 { margin: 0; }
-.ts-app .ts-log {
-	margin: 12px 0 0;
-	padding: 14px;
+
+.ts-log {
+	margin: 8px 0 0;
+	padding: 12px;
 	max-height: 24rem;
 	overflow: auto;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	border: 1px solid var(--ts-line);
-	border-radius: 7px;
-	font: 12px/1.65 ui-monospace, monospace;
-	color: inherit;
-	background: var(--ts-subtle);
+	font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.ts-app .ts-table {
-	width: 100%;
-	margin: 0;
-	table-layout: fixed;
-	border-collapse: collapse;
-	font-size: 13px;
-}
-.ts-app .ts-table th, .ts-app .ts-table td {
-	padding: 12px 8px;
-	text-align: left;
-	vertical-align: middle;
-	border: 0;
-	border-bottom: 1px solid var(--ts-line);
-	white-space: normal;
-}
-.ts-app .ts-table th { background: var(--ts-subtle); font-weight: 600; }
-.ts-app .ts-table th:nth-child(2), .ts-app .ts-table th:nth-child(5) { width: 22%; }
-.ts-app .ts-table th:last-child { width: 88px; }
-.ts-app .ts-table tbody tr:last-child td { border-bottom: none; }
-.ts-app .ts-ips { font-family: ui-monospace, monospace; }
-.ts-app .ts-empty { padding: 16px 0; text-align: center; opacity: .75; }
-
-@media (max-width: 1050px) {
-	.ts-app .ts-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-/* 窄屏把表头放到每行数据左侧，IPv6 地址可换行。 */
-@media (max-width: 900px) {
-	.ts-app .ts-table, .ts-app .ts-table tbody, .ts-app .ts-table tr { display: block; }
-	.ts-app .ts-table thead { display: none; }
-	.ts-app .ts-table tr + tr { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ts-line); }
-	.ts-app .ts-table td {
-		display: grid;
-		grid-template-columns: 94px minmax(0, 1fr);
-		align-items: center;
-		justify-items: start;
-		padding: 5px 0;
-		border: none;
-	}
-	.ts-app .ts-table td::before { content: attr(data-title); opacity: .7; font-family: sans-serif; }
-	.ts-app .ts-table td > * { grid-column: 2; }
-	.ts-app .ts-local { margin: 4px 0 0; }
-}
-
-@media (max-width: 640px) {
-	.ts-app, .ts-app .ts-stack { gap: 12px; }
-	.ts-app .ts-tabs { display: grid; grid-template-columns: 5fr 7fr 5fr; }
-	.ts-app .ts-tabs .ts-tab { padding: 6px 1px; font-size: clamp(11px, 3.4vw, 14px); white-space: normal; }
-	.ts-app .ts-switches { flex-direction: column; align-items: flex-start; }
-	.ts-app .ts-panel { padding: 14px; }
-	.ts-app .ts-grid { grid-template-columns: minmax(0, 1fr); }
-	.ts-app .ts-cards { gap: 8px; }
-	.ts-app .ts-kpi { padding: 12px; }
-	.ts-app .ts-toolbar { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-	.ts-app .ts-button { min-height: 40px; padding-inline: 6px; font-size: 13px; }
-	.ts-app .ts-footer .ts-button { width: 100%; }
-	.ts-app .ts-login input[readonly] { flex-basis: 100%; }
+.ts-fw-status {
+	line-height: 1.55;
+	padding-top: 4px;
 }
