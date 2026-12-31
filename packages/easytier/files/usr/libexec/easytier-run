@@ -1,0 +1,8 @@
+#!/bin/sh
+# 从仅 root 可读的 0600 临时密钥文件加载环境变量，避免密钥进入 procd/ubus 命令行参数。
+secret_file="/var/run/easytier/secret"
+if [ -r "$secret_file" ]; then
+	ET_NETWORK_SECRET="$(cat "$secret_file")"
+	export ET_NETWORK_SECRET
+fi
+exec /usr/bin/easytier-core "$@"

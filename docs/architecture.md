@@ -58,10 +58,10 @@ bits 5..0   (0x0000003f) : MTK 64-QDMA 硬件队列 QID (0..63)
 
 ## 5. 内网穿透三件套与 HNAT 旁路策略
 
-- **Tailscale**：使用 ImmortalWrt 25.12 原生 `tailscale` 包。
-- **EasyTier**：`packages/easytier` 直接打包官方 `v2.7.2` `easytier-linux-aarch64-v2.7.2.zip` 静态二进制（免编译 Rust 工具链，节省 45 分钟云编译时间）。
+- **Tailscale + `luci-app-tailscale`**：使用 ImmortalWrt 25.12 原生 `tailscale` 包，配套自研原生 `rpcd-mod-ucode` + 组件化 JS 界面（`packages/luci-app-tailscale`），支持服务启停、一键获取登录链接（AuthURL）、一次性预认证密钥（`0600` 临时文件用完即删，不落 UCI）、子网路由/出口节点/Headscale 配置及节点直连/中继状态监控。
+- **EasyTier + `luci-app-easytier`**：`packages/easytier` 直接打包官方 `v2.7.2` `easytier-linux-aarch64-v2.7.2.zip` 静态二进制（免编译 Rust 工具链，节省 45 分钟云编译时间），密钥走 `ET_NETWORK_SECRET` 环境变量并默认创建 `easytier0` 网卡；配套原生 `rpcd-mod-ucode` + 组件化 JS 界面（`packages/luci-app-easytier`），支持常规 UCI 与自定义 TOML 双模式、脱敏密钥保存、子网代理及在线节点/路由实时表。
 - **皎月连（Natpierce）**：`packages/luci-app-natpierce` 基于 `natpierce/luci-app-natpierce` `v26.8.22` + 离线内置 `v1.06` `natpierce-arm64-v1.06.tar.gz` 二进制，无需开机联网拉取脚本即可离线启动。
-- **HNAT 旁路（`packages/tunnel-hnat-bypass`）**：部署独立 `inet tunnel_hnat_bypass` nftables 表（严格遵守高字节保留规范），在 `prerouting`/`forward`/`output` 阶段对虚拟网卡（`tailscale*`、`easytier*`、`tun*`、`natpierce*`）流量置位 `meta mark set meta mark | 0x80`，防止 HNAT 误卸载虚拟隧道流量造成断流。
+- **HNAT 旁路（`packages/tunnel-hnat-bypass`）**：部署独立 `inet tunnel_hnat_bypass` nftables 表（严格遵守高字节保留规范），在 `prerouting`/`forward`/`output` 阶段对虚拟网卡（`tailscale*`、`easytier*`、`tun*`、`natpierce*`）流量置位 `meta mark set meta mark | 0x80`，防止 HNAT 误卸载虚拟隧道流量造成断流；Tailscale 原生守护进程按 `fw_mode=nftables` 自主维护其 `ts-*` 规则链（使用 `0x00080000/0x00ff0000` 位域，与 `campus-portal` 及 `hqos_tier` 零重叠），而 `luci-app-tailscale` 与 `luci-app-easytier` 本身仅只读展示旁路状态，绝不改写防火墙与 `fwmark`。
 
 ## 6. 校园网双模多拨（`multi-mt7981`）集成规范
 

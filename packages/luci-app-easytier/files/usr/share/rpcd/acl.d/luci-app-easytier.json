@@ -1,0 +1,11 @@
+{
+	"luci-app-easytier": {
+		"description": "管理 EasyTier 组网服务",
+		"read": {
+			"ubus": { "luci.easytier": [ "status" ] }
+		},
+		"write": {
+			"ubus": { "luci.easytier": [ "save", "action" ] }
+		}
+	}
+}

@@ -1,0 +1,384 @@
+'use strict';
+
+import { access, lstat, mkstemp } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+const CORE = '/usr/bin/easytier-core';
+const CLI = '/usr/bin/easytier-cli';
+const INIT = '/etc/init.d/easytier';
+const PORTAL = '127.0.0.1:15888';
+const FLAGS = [
+	'enabled', 'latency_first', 'use_smoltcp', 'no_tun', 'disable_p2p',
+	'enable_exit_node', 'disable_ipv6', 'disable_encryption'
+];
+const LISTS = [ 'peer', 'proxy_network', 'listener' ];
+const TEXT = {
+	config_file: '', network_name: '', ipv4: '', hostname: '',
+	dev_name: 'easytier0', rpc_portal: PORTAL, mtu: ''
+};
+
+function failure(error, field) {
+	return { ok: false, error, field };
+}
+
+// UCI 中可能有手工添加的字段，只复制界面需要的选项。
+function public_config(raw) {
+	let cfg = {};
+	for (let key, fallback in TEXT)
+		cfg[key] = type(raw[key]) == 'string' ? raw[key] : fallback;
+	if (!cfg.rpc_portal)
+		cfg.rpc_portal = PORTAL;
+	for (let key in FLAGS)
+		cfg[key] = index(['1', 'true', 'yes', 'on', 'enabled'], raw[key]) >= 0 ? '1' : '0';
+	for (let key in LISTS)
+		cfg[key] = type(raw[key]) == 'array' ? raw[key] : (raw[key] ? [raw[key]] : []);
+	cfg.mode = cfg.config_file ? 'toml' : 'uci';
+	cfg.network_secret_set = length(raw.network_secret ?? '') > 0;
+	return cfg;
+}
+
+// 同时检查嵌入的 NUL，防止 C 字符串截断后绕过后续校验。
+function clean(s) {
+	if (type(s) != 'string' || index(s, chr(0)) >= 0 || match(s, /[[:cntrl:]]/))
+		return false;
+	// C 语言环境的 cntrl 不覆盖 UTF-8 的 C1 控制字符及行、段分隔符。
+	for (let i = 1; i < length(s); i++)
+		if (ord(s, i - 1) == 194 && ord(s, i) >= 128 && ord(s, i) <= 159)
+			return false;
+	return index(s, "\u2028") < 0 && index(s, "\u2029") < 0;
+}
+
+function port(s) {
+	return match(s, /^[1-9][0-9]{0,4}$/) && int(s) <= 65535;
+}
+
+function local_portal(s) {
+	return clean(s) && index(s, '127.0.0.1:') == 0 && port(substr(s, 10));
+}
+
+function ipv4(s, cidr) {
+	let parts = split(s, '/');
+	if (length(iptoarr(parts[0])) != 4)
+		return false;
+	if (length(parts) == 1)
+		return !cidr;
+	return length(parts) == 2 && match(parts[1], /^(0|[1-9][0-9]?)$/) && int(parts[1]) <= 32;
+}
+
+function subnet(s) {
+	let nets = split(s, '->');
+	return length(nets) <= 2 && ipv4(nets[0], true) &&
+		(length(nets) == 1 || ipv4(nets[1], true));
+}
+
+function valid_host(host) {
+	if (substr(host, 0, 1) == '[')
+		return substr(host, -1) == ']' && length(iptoarr(substr(host, 1, length(host) - 2))) == 16;
+	if (match(host, /^[0-9.]+$/))
+		return length(iptoarr(host)) == 4;
+	for (let label in split(host, '.'))
+		if (!match(label, /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/))
+			return false;
+	return length(host) <= 253;
+}
+
+// IPv6 地址须带方括号。监听项也可只填端口。
+function endpoint(s, listener) {
+	if (listener && port(s))
+		return true;
+	let m = match(s, /^(tcp|udp|ws|wss|wg|quic):\/\/(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:([0-9]+))?([\/?][^[:space:]]*)?$/);
+	return m && valid_host(m[2]) && (m[4] ? port(m[4]) : (m[1] == 'ws' || m[1] == 'wss'));
+}
+
+// 仅允许 /etc/easytier/ 目录下的常规 .toml 文件，逐级拦截符号链接与路径穿越。
+function valid_path(s) {
+	if (length(s) > 255 || index(s, '/etc/easytier/') != 0 || substr(s, -5) != '.toml')
+		return false;
+	let etc = lstat('/etc');
+	if (!etc || etc.type != 'directory')
+		return false;
+	let base = '/etc/easytier';
+	let root = lstat(base);
+	if (root && root.type != 'directory')
+		return false;
+	let parts = split(substr(s, length(base) + 1), '/');
+	if (!length(parts) || (!root && length(parts) > 1))
+		return false;
+	let cur = base;
+	for (let i = 0; i < length(parts); i++) {
+		let part = parts[i];
+		if (!match(part, /^[A-Za-z0-9_][A-Za-z0-9._-]*$/))
+			return false;
+		cur += '/' + part;
+		if (!root)
+			continue;
+		let st = lstat(cur);
+		if (i < length(parts) - 1) {
+			if (!st || st.type != 'directory')
+				return false;
+		}
+		else if (st && st.type != 'file') {
+			return false;
+		}
+	}
+	return true;
+}
+
+function validate_options(cfg) {
+	if (cfg.ipv4 && !ipv4(cfg.ipv4, false))
+		return failure('invalid', 'ipv4');
+	if (cfg.dev_name && !match(cfg.dev_name, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,14}$/))
+		return failure('invalid', 'dev_name');
+	if (cfg.mtu && (!match(cfg.mtu, /^[0-9]{4}$/) || int(cfg.mtu) < 1280 || int(cfg.mtu) > 1500))
+		return failure('invalid', 'mtu');
+	for (let key in LISTS)
+		for (let s in (cfg[key] ?? []))
+			if (!clean(s) || !(key == 'proxy_network' ? subnet(s) : endpoint(s, key == 'listener')))
+				return failure('invalid', key);
+	return null;
+}
+
+function validate(cfg, secret_set, submitted) {
+	if (!local_portal(cfg.rpc_portal))
+		return failure('invalid', 'rpc_portal');
+	if (cfg.config_file && (!clean(cfg.config_file) || !valid_path(cfg.config_file)))
+		return failure('invalid', 'config_file');
+	if (cfg.mode == 'toml') {
+		if (!cfg.config_file)
+			return failure('required', 'config_file');
+		if (cfg.enabled == '1' && (lstat(cfg.config_file)?.type != 'file' || !access(cfg.config_file, 'r')))
+			return failure('unreadable', 'config_file');
+		// TOML 不受旧常规配置影响，但本次额外提交的字段仍须合法。
+		return submitted ? validate_options(submitted) : null;
+	}
+	if (cfg.enabled == '1' && !trim(cfg.network_name))
+		return failure('required', 'network_name');
+	if (cfg.enabled == '1' && !secret_set)
+		return failure('required', 'network_secret');
+	return validate_options(cfg);
+}
+
+function service(action) {
+	let code;
+	try {
+		code = system([INIT, action], 10000);
+	}
+	catch (e) {
+		code = -1;
+	}
+	return code === 0 ? { ok: true } : { ok: false, error: 'service', code: code ?? -1 };
+}
+
+// 空列表必须显式删除，否则旧的 peer / 代理 / 监听项仍会生效。
+function write_option(uci, raw, key, value) {
+	if (!length(value))
+		return !(key in raw) || uci.delete('easytier', 'main', key);
+	return uci.set('easytier', 'main', key, value);
+}
+
+function save(request) {
+	let form;
+	try {
+		form = json(request.args.config);
+	}
+	catch (e) {
+		return failure('bad_request');
+	}
+	if (type(form) != 'object')
+		return failure('bad_request');
+	if (form.mode !== 'uci' && form.mode !== 'toml')
+		return failure('invalid', 'mode');
+	if (!('enabled' in form))
+		return failure('required', 'enabled');
+
+	let uci = cursor();
+	let raw = uci.get_all('easytier', 'main');
+	if (!raw)
+		return failure('uci');
+
+	// 先验证整个请求，再写入。切换到 TOML 时保留已有的常规配置。
+	let cfg = public_config(raw);
+	cfg.mode = form.mode;
+	cfg.config_file = '';
+	for (let key, value in form) {
+		if (key == 'mode')
+			continue;
+		if (key == 'keep_secret') {
+			if (type(value) != 'bool')
+				return failure('invalid', key);
+		}
+		else if (index(FLAGS, key) >= 0) {
+			if (value !== '0' && value !== '1' && value !== 0 && value !== 1)
+				return failure('invalid', key);
+			cfg[key] = '' + value;
+		}
+		else if (index(LISTS, key) >= 0) {
+			if (type(value) != 'array')
+				return failure('invalid', key);
+			cfg[key] = value;
+		}
+		else if (key in TEXT || key == 'network_secret') {
+			if (key == 'mtu' && type(value) == 'int')
+				form.mtu = value = '' + value;
+			if (!clean(value))
+				return failure('invalid', key);
+			if (key != 'network_secret')
+				cfg[key] = value;
+		}
+		else {
+			return failure('bad_request');
+		}
+	}
+
+	let keep = !('network_secret' in form) || (!form.network_secret && form.keep_secret === true);
+	let secret_set = keep ? cfg.network_secret_set : length(form.network_secret) > 0;
+	let err = validate(cfg, secret_set, form);
+	if (err)
+		return err;
+
+	let changes = { enabled: cfg.enabled, rpc_portal: cfg.rpc_portal };
+	if (cfg.mode == 'toml') {
+		changes.config_file = cfg.config_file;
+	}
+	else {
+		for (let key in form)
+			if (key in TEXT || index(FLAGS, key) >= 0 || index(LISTS, key) >= 0)
+				changes[key] = cfg[key];
+		changes.config_file = '';
+		if (!keep)
+			changes.network_secret = form.network_secret;
+	}
+
+	for (let key, value in changes)
+		if (!write_option(uci, raw, key, value))
+			return failure('uci', key);
+	if (!uci.commit('easytier'))
+		return failure('uci');
+	return service(cfg.enabled == '1' ? 'restart' : 'stop');
+}
+
+function action(request) {
+	let name = request.args.action;
+	if (name !== 'start' && name !== 'stop' && name !== 'restart')
+		return failure('invalid', 'action');
+	if (name != 'stop') {
+		let raw = cursor().get_all('easytier', 'main');
+		if (!raw)
+			return failure('uci');
+		let cfg = public_config(raw);
+		if (cfg.enabled != '1')
+			return failure('disabled');
+		let err = validate(cfg, cfg.network_secret_set);
+		if (err)
+			return err;
+	}
+	return service(name);
+}
+
+let cached_version = null;
+
+// 25.12 的 popen 只接受字符串。固定脚本只重定向 stdout，命令与参数逐项传入。
+// mkstemp 创建后立即解除文件名关联，超时由 system 终止 exec 后的进程。
+function capture(argv, timeout) {
+	let out = mkstemp();
+	if (!out)
+		return null;
+	let data = null;
+	try {
+		let code = system([
+			'/bin/sh', '-c', 'exec "$@" >"/proc/self/fd/$0" 2>/dev/null',
+			'' + out.fileno(), ...argv
+		], timeout ?? 3000);
+		if (code === 0) {
+			out.seek(0);
+			data = out.read(524288);
+		}
+	}
+	catch (e) {}
+	out.close();
+	return data;
+}
+
+// 2.7.2 的 NodeInfo.config 是整段配置字符串，不能只过滤 JSON 中的密钥字段。
+function redact(data) {
+	if (type(data) == 'object') {
+		for (let key in keys(data)) {
+			if (match(key, /^(config|(et_)?network_?secret)$/i))
+				delete data[key];
+			else
+				redact(data[key]);
+		}
+	}
+	else if (type(data) == 'array') {
+		for (let row in data)
+			redact(row);
+	}
+}
+
+function query(portal, cmd, fallback) {
+	let output = capture([CLI, '-p', portal, '-o', 'json', cmd]);
+	if (output) {
+		try {
+			let data = json(output);
+			if (type(data) == (cmd == 'node' ? 'object' : 'array')) {
+				redact(data);
+				return data;
+			}
+		}
+		catch (e) {}
+	}
+	return fallback;
+}
+
+function is_running() {
+	let ubus = connect(null, 2);
+	if (!ubus)
+		return false;
+	let services = ubus.call('service', 'list', { name: 'easytier' });
+	ubus.disconnect();
+	for (let name, instance in (services?.easytier?.instances ?? {}))
+		if (instance.running)
+			return true;
+	return false;
+}
+
+function get_version(installed) {
+	if (!installed) {
+		cached_version = null;
+		return '';
+	}
+	if (cached_version == null) {
+		// 官方静态二进制在 ARM64 路由器上冷启动约 1.4 秒，缓存版本避免每 5 秒轮询空耗 CPU。
+		let m = match(capture([CORE, '--version'], 4000) ?? '', /[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*/);
+		if (m)
+			cached_version = m[0];
+	}
+	return cached_version ?? '';
+}
+
+function status() {
+	let config = public_config(cursor().get_all('easytier', 'main') ?? {});
+	let installed = !!(access(CORE) && access(CLI));
+	let running = is_running();
+	let portal = config.rpc_portal;
+	let ready = installed && running && local_portal(portal);
+	return {
+		installed, running, config,
+		// 仅读取旁路表是否存在，不推断某个网卡的实际命中情况。
+		hnat_bypass: capture(['/usr/sbin/nft', 'list', 'table', 'inet', 'tunnel_hnat_bypass'], 1500) != null,
+		version: get_version(installed),
+		rpc_portal: portal,
+		node: ready ? query(portal, 'node', null) : null,
+		peers: ready ? query(portal, 'peer', []) : [],
+		routes: ready ? query(portal, 'route', []) : []
+	};
+}
+
+const methods = {
+	status: { call: status },
+	save: { args: { config: '' }, call: save },
+	action: { args: { action: '' }, call: action }
+};
+
+return { 'luci.easytier': methods };

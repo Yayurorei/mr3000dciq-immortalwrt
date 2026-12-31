@@ -1,0 +1,438 @@
+'use strict';
+
+import { access, glob, lstat, mkdir, mkstemp, open, unlink } from 'fs';
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+
+const CLI = '/usr/sbin/tailscale';
+const DAEMON = '/usr/sbin/tailscaled';
+const INIT = '/etc/init.d/tailscale';
+const KEY_PATH = '/tmp/tailscale-authkey.tmp';
+const ACTIONS = [ 'start', 'stop', 'restart', 'enable', 'disable' ];
+
+// 同时用作 rpcd 类型声明和持久化白名单。密钥、reset、开机状态均不在其中。
+const NETWORK = {
+	accept_routes: false, accept_dns: true, advertise_routes: '',
+	advertise_exit_node: false, hostname: '', login_server: '',
+	exit_node: '', exit_node_allow_lan_access: false
+};
+const DAEMON_CONFIG = {
+	port: 41641, fw_mode: 'nftables', state_file: '/etc/tailscale/tailscaled.state',
+	log_stdout: true, log_stderr: true
+};
+
+function failure(reason, code) {
+	return { ok: false, code: code ?? 1, error: reason };
+}
+
+function result(code) {
+	return { ok: code === 0, code: code ?? 1 };
+}
+
+// 25.12 的 popen 只能传字符串。这里 shell 只做固定重定向，$0 是匿名文件描述符，
+// "$@" 保持每个参数独立，所有输入都不参与 shell 代码生成。匿名文件关闭后自动释放。
+function capture(argv, timeout, with_errors) {
+	let output = mkstemp();
+	if (!output)
+		return { code: 1, text: '' };
+
+	let redirect = with_errors
+		? 'exec "$@" >"/proc/self/fd/$0" 2>&1'
+		: 'exec "$@" >"/proc/self/fd/$0" 2>/dev/null';
+	let code = system([ '/bin/sh', '-c', redirect, '' + output.fileno(), ...argv ], timeout);
+	output.seek(0);
+	let text = output.read('all') || '';
+	output.close();
+	return { code: code ?? 1, text: text };
+}
+
+function running() {
+	let bus = connect();
+	if (!bus)
+		return false;
+	let services = bus.call('service', 'list', { name: 'tailscale' });
+	bus.disconnect();
+	for (let name, inst in (services?.tailscale?.instances || {}))
+		if (inst.running && (!inst.command || inst.command[0] == DAEMON))
+			return true;
+	return false;
+}
+
+function enabled() {
+	return length(glob('/etc/rc.d/S*tailscale')) > 0;
+}
+
+function service(action) {
+	if (index(ACTIONS, action) < 0)
+		return failure('invalid_action');
+	return result(system([ INIT, action ]));
+}
+
+// 原生配置有名为 settings 的段，按白名单逐项读取，避免把其它 UCI 项带到前端。
+function preferences(uci) {
+	let prefs = {};
+	for (let key, fallback in { ...DAEMON_CONFIG, ...NETWORK }) {
+		let value = uci.get('tailscale', 'settings', key);
+		if (type(value) != 'string')
+			prefs[key] = fallback;
+		else if (type(fallback) == 'bool')
+			prefs[key] = index([ '1', 'yes', 'true', 'on' ], lc(value)) >= 0;
+		else if (key == 'port')
+			prefs[key] = int(value, 10) || fallback;
+		else
+			prefs[key] = value;
+	}
+	return prefs;
+}
+
+// 只提交发生变化的字段，清空可选设置时删除旧值。
+function persist(uci, schema, prefs) {
+	let changed = false;
+	for (let key in schema) {
+		let old = uci.get('tailscale', 'settings', key);
+		let value = prefs[key];
+		value = type(value) == 'bool' ? (value ? '1' : '0') : '' + value;
+		if (value === (old ?? ''))
+			continue;
+		let saved = value == '' ? uci.delete('tailscale', 'settings', key)
+			: uci.set('tailscale', 'settings', key, value);
+		if (!saved)
+			return null;
+		changed = true;
+	}
+	if (changed && !uci.commit('tailscale'))
+		return null;
+	return changed;
+}
+
+function readStatus() {
+	let reply = capture([ CLI, 'status', '--json' ], 2500, false);
+	try {
+		let info = json(reply.text);
+		if (type(info) == 'object')
+			return info;
+	}
+	catch (e) {
+		// 刚拉起服务时 LocalAPI 可能尚未返回有效 JSON。
+	}
+	return {};
+}
+
+function nodeInfo(node) {
+	return {
+		hostname: node.HostName || '', dns_name: node.DNSName || '', os: node.OS || '',
+		ips: node.TailscaleIPs || [], online: !!node.Online, active: !!node.Active,
+		direct: !!node.CurAddr, cur_addr: node.CurAddr || '', relay: node.Relay || '',
+		rx_bytes: node.RxBytes || 0, tx_bytes: node.TxBytes || 0,
+		exit_node_option: !!node.ExitNodeOption, last_seen: node.LastSeen || ''
+	};
+}
+
+function authURL(info) {
+	let url = info.AuthURL;
+	if (info.BackendState == 'NeedsLogin' && type(url) == 'string' &&
+	    match(url, /^https?:\/\/[^[:space:][:cntrl:]]+$/))
+		return url;
+	return '';
+}
+
+function status() {
+	let installed = access(CLI, 'x') && access(DAEMON, 'x');
+	let active = running();
+	let info = (installed && active) ? readStatus() : {};
+	let version = info.Version;
+	if (!version && installed)
+		version = trim(split(capture([ CLI, 'version' ], 2000, false).text, '\n')[0]);
+
+	let peers = [];
+	for (let id, node in (info.Peer || {}))
+		push(peers, nodeInfo(node));
+
+	// 只读检查整张旁路表是否存在，不修改规则、不推断单个连接的转发路径。
+	let bypass = capture([ 'nft', 'list', 'table', 'inet', 'tunnel_hnat_bypass' ], 1500, false);
+	return {
+		installed: !!installed, running: active, enabled: enabled(), hnat_bypass: bypass.code === 0,
+		version: version || '', backend_state: info.BackendState || (installed && !active ? 'Stopped' : 'Unavailable'),
+		auth_url: authURL(info), self: nodeInfo(info.Self || {}), peers: peers,
+		prefs: preferences(cursor())
+	};
+}
+
+// 主机名按 DNS 标签校验。出口节点还可填写完整域名或 IPv4/IPv6。
+function validLabel(label) {
+	return length(label) <= 63 && !!match(label, /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/);
+}
+
+function validHost(host) {
+	if (iptoarr(host))
+		return true;
+	if (!host || length(host) > 253 || match(host, /^[0-9.]+$/))
+		return false;
+	for (let label in split(host, '.'))
+		if (!validLabel(label))
+			return false;
+	return true;
+}
+
+function validPort(port) {
+	return type(port) == 'int' && port >= 1 && port <= 65535;
+}
+
+// 控制服务器只允许 HTTP(S)、主机、可选端口和普通路径，不接受用户信息和查询密钥。
+function validServer(url) {
+	if (length(url) > 1024 || !match(url, /^https?:\/\//))
+		return false;
+	let parts = split(substr(url, index(url, '://') + 3), '/');
+	let authority = shift(parts);
+	for (let part in parts)
+		if (part == '.' || part == '..' || !match(part, /^[A-Za-z0-9._~-]*$/))
+			return false;
+
+	let host, port;
+	if (substr(authority, 0, 1) == '[') {
+		let end = index(authority, ']');
+		if (end < 0 || length(iptoarr(substr(authority, 1, end - 1))) != 16)
+			return false;
+		if (end == length(authority) - 1)
+			return true;
+		if (substr(authority, end + 1, 1) != ':')
+			return false;
+		port = substr(authority, end + 2);
+	}
+	else {
+		let pair = split(authority, ':');
+		host = pair[0];
+		if (!validHost(host) || length(pair) > 2)
+			return false;
+		if (length(pair) == 1)
+			return true;
+		port = pair[1];
+	}
+	return !!match(port, /^[0-9]{1,5}$/) && validPort(int(port, 10));
+}
+
+// 除了前缀长度，还要排除主机位非零的网段，避免把错误路由写回配置。
+function validCIDR(cidr) {
+	let pair = split(cidr, '/');
+	if (length(pair) != 2 || !match(pair[1], /^(0|[1-9][0-9]{0,2})$/))
+		return false;
+	let bytes = iptoarr(pair[0]);
+	let bits = int(pair[1], 10);
+	if (!bytes || bits > length(bytes) * 8)
+		return false;
+	for (let byte in bytes) {
+		if (bits < 8 && (byte & (255 >> bits)))
+			return false;
+		bits = bits >= 8 ? bits - 8 : 0;
+	}
+	return true;
+}
+
+function validateNetwork(prefs, key) {
+	if (prefs.hostname && !validLabel(prefs.hostname))
+		return 'invalid_hostname';
+	if (prefs.login_server && !validServer(prefs.login_server))
+		return 'invalid_server';
+	if (prefs.exit_node && !validHost(prefs.exit_node))
+		return 'invalid_exit';
+	if ((prefs.exit_node && prefs.advertise_exit_node) ||
+	    (!prefs.exit_node && prefs.exit_node_allow_lan_access))
+		return 'exit_conflict';
+	if (key && (length(key) > 2048 || !match(key, /^[A-Za-z0-9][A-Za-z0-9._=-]*$/)))
+		return 'invalid_key';
+	if (prefs.advertise_routes) {
+		if (length(prefs.advertise_routes) > 4096)
+			return 'invalid_routes';
+		let routes = [];
+		for (let item in split(prefs.advertise_routes, ',')) {
+			let route = trim(item);
+			if (!validCIDR(route))
+				return 'invalid_routes';
+			push(routes, route);
+		}
+		prefs.advertise_routes = join(',', routes);
+	}
+	return null;
+}
+
+// 拒绝越界路径、符号链接和非常规文件。/etc/tailscale 尚未创建时仅允许一级默认状态文件名。
+function validStateFile(path) {
+	if (length(path) > 255 || index(path, '/etc/tailscale/') != 0)
+		return false;
+	let etc = lstat('/etc');
+	if (!etc || etc.type != 'directory')
+		return false;
+	let base = '/etc/tailscale';
+	let root = lstat(base);
+	if (root && root.type != 'directory')
+		return false;
+	let names = split(substr(path, length(base) + 1), '/');
+	if (!length(names) || (!root && length(names) > 1))
+		return false;
+	let cur = base;
+	for (let i = 0; i < length(names); i++) {
+		let name = names[i];
+		if (!match(name, /^[A-Za-z0-9_][A-Za-z0-9._-]*$/))
+			return false;
+		cur += '/' + name;
+		if (!root)
+			continue;
+		let st = lstat(cur);
+		if (i < length(names) - 1) {
+			if (!st || st.type != 'directory')
+				return false;
+		}
+		else if (st && st.type != 'file') {
+			return false;
+		}
+	}
+	return true;
+}
+
+function saveDaemon(args) {
+	if (!validPort(args.port))
+		return failure('invalid_port');
+	if (index([ 'nftables', 'iptables' ], args.fw_mode) < 0)
+		return failure('invalid_fw');
+	if (!args.state_file || !validStateFile(args.state_file))
+		return failure('invalid_path');
+	if (type(args.log_stdout) != 'bool' || type(args.log_stderr) != 'bool' || type(args.autostart) != 'bool')
+		return failure('invalid_args');
+
+	if (!lstat('/etc/tailscale'))
+		mkdir('/etc/tailscale', 0x1c0);
+
+	let changed = persist(cursor(), DAEMON_CONFIG, args);
+	if (changed === null)
+		return failure('uci_failed');
+	// 开机选项和本次运行独立生效。只改开机选项不重启，已停止的服务也保持停止。
+	let boot = enabled() == args.autostart ? result(0) : service(args.autostart ? 'enable' : 'disable');
+	if (changed && running()) {
+		let restart = service('restart');
+		if (!restart.ok)
+			return failure(boot.ok ? 'restart_failed' : 'apply_failed', restart.code);
+	}
+	return boot.ok ? boot : failure('autostart_failed', boot.code);
+}
+
+function ensureDaemon() {
+	if (!running()) {
+		let start = service('start');
+		if (!start.ok)
+			return failure('start_failed', start.code);
+	}
+	for (let n = 0; n <= 30; n++) {
+		if (lstat('/var/run/tailscale/tailscaled.sock')?.type == 'socket')
+			return null;
+		if (n < 30)
+			sleep(100);
+	}
+	return failure('socket_timeout');
+}
+
+function upCommand(prefs, reset) {
+	let argv = [ CLI, 'up', '--timeout=8s' ];
+	// 显式传入关闭项和空值，允许用户取消已通告的路由和已选出口。
+	for (let key in NETWORK) {
+		let value = prefs[key];
+		if (key == 'login_server' && !value)
+			value = 'https://controlplane.tailscale.com';
+		if (type(value) == 'bool')
+			value = value ? 'true' : 'false';
+		push(argv, '--' + replace(key, /_/g, '-') + '=' + value);
+	}
+	if (reset)
+		push(argv, '--reset');
+	return argv;
+}
+
+// 独占创建，遇到现有文件或符号链接直接失败。写入前权限已是 0600。
+// 成功、写入失败和命令异常共用清理出口，不把原始输出或密钥返回给调用者。
+function runUp(argv, key) {
+	if (!key)
+		return capture(argv, 10000, true);
+
+	let file = open(KEY_PATH, 'wxe', 0o600);
+	if (!file)
+		return failure('key_file');
+	let reply = failure('key_file');
+	try {
+		let written = file.write(key) == length(key) && file.flush();
+		if (written) {
+			push(argv, '--auth-key=file:' + KEY_PATH);
+			reply = capture(argv, 10000, true);
+		}
+	}
+	catch (e) {
+		reply = failure('up_failed');
+	}
+	let removed = unlink(KEY_PATH);
+	// 删除失败时也只清空自己持有的文件，绝不沿路径重新打开。
+	if (!removed)
+		file.truncate(0);
+	file.close();
+	return removed ? reply : failure('key_cleanup');
+}
+
+function up(args) {
+	let uci = cursor();
+	let prefs = preferences(uci);
+	for (let key in NETWORK)
+		if (args[key] !== null)
+			prefs[key] = args[key];
+	let invalid = validateNetwork(prefs, args.auth_key);
+	if (invalid)
+		return failure(invalid);
+	let issue = ensureDaemon();
+	if (issue)
+		return issue;
+	if (persist(uci, NETWORK, prefs) === null)
+		return failure('uci_failed');
+
+	let reply = runUp(upCommand(prefs, args.reset), args.auth_key);
+	if (reply.error)
+		return reply;
+
+	// 未授权时 up 可能超时退出。优先采用紧随其后的 LocalAPI 快照，
+	// 状态尚未同步时只提取 CLI 单独打印的登录链接。
+	let info = readStatus();
+	let url = authURL(info);
+	let state = info.BackendState || 'Unavailable';
+	if (!url && !args.auth_key && (state == 'NeedsLogin' || state == 'Starting' || state == 'Unavailable')) {
+		for (let line in split(reply.text, '\n')) {
+			url = authURL({ BackendState: 'NeedsLogin', AuthURL: trim(line) });
+			if (url) {
+				state = 'NeedsLogin';
+				break;
+			}
+		}
+	}
+	let pending = !!url && !args.auth_key;
+	let res = { ok: reply.code === 0 || pending, code: reply.code, backend_state: state, auth_url: url };
+	if (!res.ok) {
+		res.error = 'up_failed';
+		if (index(reply.text, '--force-reauth') >= 0)
+			res.error = 'reauth_required';
+		else if (index(reply.text, '--reset') >= 0)
+			res.error = 'reset_required';
+	}
+	return res;
+}
+
+// rpcd 按 args 校验键名和类型，方法内部再校验取值和选项之间的约束。
+const methods = {
+	status: { call: status },
+	service: { args: { action: '' }, call: (req) => service(req.args.action) },
+	up: {
+		args: { ...NETWORK, auth_key: '', reset: false },
+		call: (req) => up(req.args)
+	},
+	down: { call: () => result(system([ CLI, 'down' ], 8000)) },
+	logout: { call: () => result(system([ CLI, 'logout' ], 8000)) },
+	save_daemon: {
+		args: { ...DAEMON_CONFIG, autostart: false },
+		call: (req) => saveDaemon(req.args)
+	}
+};
+
+return { 'luci.tailscale': methods };

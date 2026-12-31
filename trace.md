@@ -2,6 +2,7 @@
 
 > 按时间降序精炼记录每次变更。
 
+- **2026-12-31 10:08**：新增原生 ImmortalWrt 25.12（`rpcd-mod-ucode` + 组件化 JS）内穿界面 `packages/luci-app-tailscale`（`1.0.0-1`）与 `packages/luci-app-easytier`（`1.0.0-1`），同步增强 `packages/easytier`（`2.7.2-2`：新增 `/usr/libexec/easytier-run` 经 `0600` 临时文件加载 `ET_NETWORK_SECRET` 消除 `procd/ubus` 密钥暴露、默认 `easytier0`、子网代理与 `/etc/easytier/*.toml` 防符号链接校验）；集成至 `config/mr3000dciq.config`、`scripts/apply_custom.sh`、`README.md` 与 `docs/architecture.md`，通过独立 Reviewer 全部 18 项安全与兼容复验并完成 MR3000D-CIq 实机热部署联调（实机补齐 `easytier` 版本缓存，轮询耗时由 `1.39s` 降至 `0.01s`）。
 - **2026-12-31 00:46**：同步 `multi-mt7981` HNAT/WED 硬件转发真实流量统计（流式解析 `/sys/kernel/debug/hnat/all_entry` 逐流增量 + 3 秒采样 + `max(sw, hw)`），热部署至 MR3000D-CIq 实机验证总览聚合及单出口下行速率恢复真实硬件值。
 - **2026-12-31 00:19**：`mtk-hqos-tier` 新增 `etc/hotplug.d/iface/99-hqos-tier` 防止 `ifup` 后 `q4` 脱离 `sch2`；同步 `multi-mt7981` 假在线黑洞自愈、挤下线防抢登冷却、`uid` 前缀核对、长期无 DHCP 保守退避与流控 L1/L2-L4 丢包区分优化，热部署至 MR3000D-CIq 准备启动 1 小时压力测试。
 - **2026-12-30 23:55**：同步 `multi-mt7981` 无线双拨 5 P0 + 4 P1 养老级稳定性修复副本至 `packages/{campus-portal,luci-app-campus-portal}`，MR3000D-CIq 实机无损重启、18 秒 92 Mbps 双路满载+并发扫描压测、流控白名单实测全绿通过。

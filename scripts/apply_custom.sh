@@ -40,7 +40,7 @@ chmod 0755 files/etc/uci-defaults/99-mr3000dciq-init
 # 上游脚本识别本地包为 core，不使用 -f 覆盖本地 EasyTier。
 ./scripts/feeds update -a
 ./scripts/feeds install -a
-for link in package/feeds/*/{easytier,luci-app-natpierce}; do
+for link in package/feeds/*/{easytier,luci-app-natpierce,luci-app-tailscale,luci-app-easytier}; do
 	if [[ -L $link ]]; then unlink "$link"; fi
 done
 cp "$root/config/mr3000dciq.config" .config

@@ -2,6 +2,26 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列。
 
+## Tailscale / EasyTier 实机热部署联调与版本缓存优化（2026-12-31 10:08）· PASS
+
+- **MR3000D-CIq（`192.168.1.1`）实机联调**：热部署 `luci-app-tailscale`、`luci-app-easytier` 与 `easytier` 启动组件（`init.d/easytier` + `/usr/libexec/easytier-run`），清理 LuCI 缓存并重启 `rpcd`。
+- **实机暴露并修复 1 项性能/超时问题**：`easytier-core --version` 在 MT7981B 上冷启动耗时 `1.38s` 超过原 `1200ms` 超时导致 `version` 返回空串；将 `capture()` 默认超时放宽至 `3000ms` 并新增模块级 `cached_version` 缓存（补齐 `out.seek(0)`）。
+- **复测结果**：`ubus call luci.tailscale status` 返回 `installed=true, running=true, hnat_bypass=true, version="1.106.4-2 (OpenWrt)"`（耗时 `0.05s`）；`ubus call luci.easytier status` 返回 `installed=true, hnat_bypass=true, version="2.7.2-2d5d1c9e-20261223"`（首次 `1.39s`，缓存后 `0.01s`）；两套前端 JS/CSS 静态资源 HTTP 返回 `200 OK`，`campus-portal` 双出口持续无干扰在线。
+
+## Tailscale / EasyTier 六项定向复验（2026-12-31 10:02:51）· PASS（6/6）
+
+- **P0-1 / P1-1**：WSL 隔离运行 ARM64 rpcd。只读会话用 `uci.get` 读取 EasyTier 整包或密钥均被拒，`status` 脱敏，授权账号 `save`、`action` 成功。两应用 ACL 均无原始 UCI 读写授权，前端无直接 UCI 调用。
+- **P0-2**：捕获的 procd → ubus 注册 JSON 无密钥。内置 `printf` 配合 `umask 077` 生成密钥，目录/文件权限为 `0700/0600`。启动器向替身进程传递环境变量及原参数正确，停止、禁用、切换 TOML 均清理密钥。两脚本语法与 Makefile 安装路径通过。
+- **P1-2 / P2-1**：EasyTier RPC 与 init 均接受 `/etc/easytier/config.toml`，拒绝越界、穿越及各级符号链接。Tailscale 首次保存默认状态路径成功，自动创建 `0700` 目录，拒绝越界及符号链接。ucode 编译、执行通过。
+- **P2-2**：架构文档已区分原生 Tailscale 的 `fw_mode=nftables`（`0x00080000/0x00ff0000`）与两应用只读查询旁路表的职责。25 个变更及新增文件均无 CRLF。
+
+## Tailscale / EasyTier LuCI 与集成定向验收（2026-12-31 09:57:06）· FAIL
+
+- **P0**：隔离实测仅授予 LuCI 基础及应用只读权限的账号可通过 `uci.get` 读出 EasyTier 测试密钥。另在 `procd` 注册参数中捕获含明文密钥的 `ubus` 命令行参数，`easytier-core` 自身参数无密钥。
+- **P1**：两应用的原始 UCI 写权限可绕过 RPC 校验。EasyTier 的 `config_file` 拒绝 `..`，但实测接受并保存指向其他目录的符号链接。
+- **P2**：固件未预建 `/etc/tailscale`，目录尚未生成时保存默认状态路径返回 `invalid_path`。两应用仅查询旁路表，原生 Tailscale 仍可能管理自身防火墙规则。
+- **通过项**：WSL 隔离运行固件 ARM64 rpcd，两个后端均注册并响应。Tailscale 1.106.4-2 参数核对、0600 临时密钥成功/失败/超时清理、EasyTier 2.7.2 实际 CLI JSON 脱敏、默认网卡匹配、5 秒轮询保留草稿、Shell/JS/JSON 与 postinst 展开均通过，23 文件 0 CRLF。未整包构建、上机部署或实测 Argon 渲染。
+
 ## MR3000D-CIq 2 小时高强压测 + 2.4G 关闭 EDCCA 对比验证（2026-12-31 07:32~09:32）· PASS
 
 - **过夜稳态加测（01:31~07:26，近 6 小时）**：2.4G/5G 双出口全程 **0 掉线、0 黑洞、0 事件**，100% 稳定在线。
