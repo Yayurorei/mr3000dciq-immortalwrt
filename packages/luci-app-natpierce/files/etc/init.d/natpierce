@@ -12,6 +12,68 @@ LOG_FILE="/var/log/natpierce.log"
 NP_GROUP="natpierce"
 NP_GID="6550"
 
+# 在 OpenWrt 25.12 firewall4 下为 natpierce TUN 网卡维护独立区域，仅放行 natpierce <-> lan，不触碰 cpwan/fwmark。
+ensure_fw4_zone() {
+	local changed=0
+	if [ "$(uci -q get firewall.natpierce_zone)" != "zone" ] \
+		|| [ "$(uci -q get firewall.natpierce_zone.name)" != "natpierce" ] \
+		|| [ "$(uci -q get firewall.natpierce_zone.device)" != "natpierce" ] \
+		|| [ "$(uci -q get firewall.natpierce_zone.masq)" != "1" ]; then
+		uci -q batch <<-'EOF'
+			set firewall.natpierce_zone=zone
+			set firewall.natpierce_zone.name='natpierce'
+			set firewall.natpierce_zone.input='ACCEPT'
+			set firewall.natpierce_zone.output='ACCEPT'
+			set firewall.natpierce_zone.forward='REJECT'
+			set firewall.natpierce_zone.masq='1'
+			set firewall.natpierce_zone.mtu_fix='1'
+			del firewall.natpierce_zone.device
+			add_list firewall.natpierce_zone.device='natpierce'
+		EOF
+		changed=1
+	fi
+	if [ "$(uci -q get firewall.natpierce_to_lan)" != "forwarding" ] \
+		|| [ "$(uci -q get firewall.natpierce_to_lan.src)" != "natpierce" ] \
+		|| [ "$(uci -q get firewall.natpierce_to_lan.dest)" != "lan" ]; then
+		uci -q batch <<-'EOF'
+			set firewall.natpierce_to_lan=forwarding
+			set firewall.natpierce_to_lan.src='natpierce'
+			set firewall.natpierce_to_lan.dest='lan'
+		EOF
+		changed=1
+	fi
+	if [ "$(uci -q get firewall.lan_to_natpierce)" != "forwarding" ] \
+		|| [ "$(uci -q get firewall.lan_to_natpierce.src)" != "lan" ] \
+		|| [ "$(uci -q get firewall.lan_to_natpierce.dest)" != "natpierce" ]; then
+		uci -q batch <<-'EOF'
+			set firewall.lan_to_natpierce=forwarding
+			set firewall.lan_to_natpierce.src='lan'
+			set firewall.lan_to_natpierce.dest='natpierce'
+		EOF
+		changed=1
+	fi
+	if [ "$changed" = "1" ]; then
+		uci commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		log "已同步 firewall4 皎月连专属区域 (natpierce <-> lan)。"
+	fi
+}
+
+cleanup_fw4_zone() {
+	local changed=0
+	for sec in natpierce_zone natpierce_to_lan lan_to_natpierce; do
+		if [ -n "$(uci -q get firewall.$sec)" ]; then
+			uci -q delete "firewall.$sec"
+			changed=1
+		fi
+	done
+	if [ "$changed" = "1" ]; then
+		uci commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		log "已清理 firewall4 皎月连专属区域。"
+	fi
+}
+
 # 统一日志记录函数
 log() {
 	if [ -f "$LOG_FILE" ] && [ "$(wc -l < "$LOG_FILE")" -gt 1000 ]; then
@@ -35,11 +97,13 @@ start_service() {
 	config_foreach get_config "$CONF_FILE"
 
 	if [ "x$enabled" != "x1" ]; then
+		cleanup_fw4_zone
 		log "服务未启用 (enabled=0)，跳过启动。"
 		return 0
 	fi
 
 	group_exists "$NP_GROUP" || group_add "$NP_GROUP" "$NP_GID"
+	ensure_fw4_zone
 
 	log "正在启动 natpierce 服务 (绑定端口: $port, GID: $NP_GID)..."
 
@@ -52,11 +116,22 @@ start_service() {
 	log "natpierce 服务启动指令已发出。"
 }
 
+# 仅匹配真实二进制路径，避免误杀同名 /etc/init.d/natpierce 脚本自身。
+find_natpierce_pids() {
+	local p exe
+	for p in /proc/[0-9]*; do
+		p="${p#/proc/}"
+		[ "$p" = "$$" ] && continue
+		exe=$(readlink "/proc/$p/exe" 2>/dev/null)
+		[ "$exe" = "$PROG_BIN" ] && echo "$p"
+	done
+}
+
 stop_service() {
 	log "正在停止 natpierce 服务..."
 
 	local pids p
-	pids=$(pgrep -x "$PROG_NAME" 2>/dev/null)
+	pids=$(find_natpierce_pids)
 
 	if [ -z "$pids" ]; then
 		log "未检测到运行中的 natpierce 进程。"
@@ -70,11 +145,11 @@ stop_service() {
 
 	local i=0
 	while [ "$i" -lt 5 ]; do
-		pgrep -x "$PROG_NAME" >/dev/null 2>&1 && sleep 1 || break
+		[ -n "$(find_natpierce_pids)" ] && sleep 1 || break
 		i=$((i+1))
 	done
 
-	pids=$(pgrep -x "$PROG_NAME" 2>/dev/null)
+	pids=$(find_natpierce_pids)
 	if [ -n "$pids" ]; then
 		log "进程未在 5 秒内退出，发送 SIGKILL (kill -9) 强行杀掉进程..."
 		for p in $pids; do

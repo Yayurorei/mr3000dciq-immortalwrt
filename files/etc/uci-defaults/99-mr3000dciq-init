@@ -1,6 +1,7 @@
 #!/bin/sh
-# 升级会重建 rc.d。保留工具本身，禁止它按 16 队列重置分层服务。
+# 升级会重建 rc.d。保留工具本身，禁止它按 16 队列重置分层服务；若用户已启用分层流控则恢复开机自启。
 /etc/init.d/mtkhqos disable || exit 1
+[ "$(uci -q get hqos_tier.main.enabled)" = "1" ] && /etc/init.d/hqos-tier enable || true
 # 只在首次启动写入基线，升级保留用户已调整的设置。
 [ "$(uci -q get 'system.@system[0].mr3000dciq_initialized')" = 1 ] && exit 0
 

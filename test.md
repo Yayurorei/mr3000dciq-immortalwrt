@@ -2,6 +2,12 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列（已清理过时中间调试与旧版失败记录）。
 
+## `natpierce` fw4/PID 修复与 `99-mr3000dciq-init` 升级自启恢复定向审计（2026-12-31 17:04）· PASS
+
+- **结论**：3 个改动文件审计与静态门禁全部 **PASS**（0 阻塞，未修改业务代码）。
+- **`natpierce` 与 `Makefile`**：`ensure_fw4_zone`/`cleanup_fw4_zone` 仅维护独立 `natpierce_zone` 与 `natpierce <-> lan` 转发（`input=ACCEPT`、`masq=1`），零触碰 `lan`/`wan`/`cpwan`/`cp_forward`/`fwmark`；`find_natpierce_pids` 按 `/proc/$p/exe == $PROG_BIN` 且排除 `$$` 避免误杀；`exec "$PROG_BIN"` + `group natpierce`(GID 6550) 完好；`Makefile` 含 `PKG_RELEASE:=3`、`+iptables-nft` 及 `./files/etc/init.d/natpierce` 安装。
+- **`99-mr3000dciq-init` 与门禁**：`hqos_tier.main.enabled=1` 自动恢复 `/etc/init.d/hqos-tier enable` 位于 `mr3000dciq_initialized` 提前退出之前；2 个脚本 `sh -n` 与 `busybox ash -n` 全过，3 个文件 `0 CRLF`。
+
 ## 发布前总审 8 项修复（2 P0 + 3 P1 + 3 P2）极速定向复验（2026-12-31 14:35）· PASS
 
 - **总体结论**：8/8 缺陷修复 + 离线回归与静态门禁全部 **PASS**（未重复测试已通过项，未修改业务代码）。
