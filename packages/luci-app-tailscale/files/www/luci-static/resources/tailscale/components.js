@@ -36,26 +36,59 @@ function hostname(peer) {
 	return peer.hostname || peer.dns_name || '—';
 }
 
+function campusStatus(s) {
+	if (!s.campus_pin_detected) return '未检测到校园网多拨放行规则';
+	const port = s.campus_pin_port;
+	if (!port) return '已检测到校园网分流，未指定入站端口';
+	if (s.prefs && port !== s.prefs.port)
+		return '多拨放行的端口为 ' + port + '，与监听端口 ' + s.prefs.port + ' 不一致';
+	return '校园网多拨已自动放行 Tailscale 出入站流量';
+}
+
 function connection(peer) {
 	if (!peer.online) return '—';
 	if (peer.direct || peer.cur_addr) return '直连';
-	if (peer.relay) return 'DERP · ' + peer.relay;
+	if (peer.relay) return 'DERP 中继 · ' + peer.relay;
 	return peer.active ? '传输中' : '空闲';
 }
 
+function systemName(os) {
+	switch (String(os).toLowerCase()) {
+	case 'android': return '安卓';
+	case 'darwin': case 'macos': return 'macOS';
+	case 'ios': return 'iOS';
+	case 'windows': return 'Windows';
+	case 'linux': return 'Linux';
+	default: return os || '—';
+	}
+}
+
+// 两个时间都可能缺失或为 Go 的零值，取最近一次有效记录。
+function lastActive(peer) {
+	let latest = 0;
+	for (const value of [ peer.last_seen, peer.last_write ]) {
+		const time = Date.parse(value);
+		if (time > latest) latest = time;
+	}
+	return latest ? new Date(latest).toLocaleString('zh-CN', { hour12: false }) : '—';
+}
+
 function nodeTable(self, peers) {
-	const titles = [ '主机名', 'Tailscale IP', '系统', '连接路径', '接收 / 发送', '状态' ];
+	const titles = [ '主机名', '组网地址', '操作系统', '连接方式', '接收 / 发送', '最后活跃时间', '状态' ];
 	const body = E('tbody');
 	function append(peer, local) {
 		const name = E('td', {}, [ label('bdi', hostname(peer)) ]);
 		if (local) name.appendChild(label('span', '本机', 'ts-local'));
+		if (peer.exit_node || peer.exit_node_option)
+			name.appendChild(label('span', peer.exit_node ? '当前出口节点' : '可作出口节点', 'ts-local'));
 		const ips = addresses(peer);
 		const cells = [
 			name,
 			E('td', { 'class': 'ts-ips' }, (ips.length ? ips : [ '—' ]).map(ip => label('div', ip))),
-			label('td', peer.os || '—'),
+			label('td', systemName(peer.os)),
 			label('td', local ? '本机' : connection(peer)),
 			label('td', bytes(peer.rx_bytes) + ' / ' + bytes(peer.tx_bytes), 'ts-traffic'),
+			label('td', lastActive(peer)),
 			E('td', {}, [ pill(peer.online ? '在线' : '离线', peer.online ? 'ts-ok' : '') ])
 		];
 		cells.forEach((cell, i) => cell.setAttribute('data-title', titles[i]));
@@ -133,6 +166,7 @@ function field(controls, key, title, options) {
 	const check = type === 'checkbox';
 	const input = opts.choices ? E('select') : E('input', { type: type });
 	if (opts.choices) {
+		input.required = true;
 		opts.choices.forEach(choice => input.add(new Option(choice[1], choice[0])));
 	}
 	input.id = 'ts-' + key;
@@ -166,7 +200,7 @@ function confirmAction(title, message, proceed) {
 }
 
 return baseclass.extend({
-	label, button, pill, bytes, addresses, hostname, nodeTable, copy, loginBanner, field, confirmAction,
+	label, button, pill, bytes, addresses, hostname, campusStatus, nodeTable, copy, loginBanner, field, confirmAction,
 
 	kpi: function(title, value, detail) {
 		return E('div', { 'class': 'ts-panel ts-kpi' }, [

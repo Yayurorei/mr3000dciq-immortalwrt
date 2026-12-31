@@ -2,10 +2,10 @@
   "luci-app-tailscale": {
     "description": "管理 Tailscale 服务及组网设置",
     "read": {
-      "ubus": { "luci.tailscale": [ "status" ] }
+      "ubus": { "luci.tailscale": [ "status", "logs" ] }
     },
     "write": {
-      "ubus": { "luci.tailscale": [ "service", "up", "down", "logout", "save_daemon" ] }
+      "ubus": { "luci.tailscale": [ "service", "up", "down", "logout", "save_daemon", "save_access" ] }
     }
   }
 }

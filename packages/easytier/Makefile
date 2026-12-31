@@ -19,7 +19,7 @@ define Package/easytier
   CATEGORY:=Network
   SUBMENU:=VPN
   TITLE:=EasyTier core and CLI
-  DEPENDS:=@aarch64 +kmod-tun +ca-bundle
+  DEPENDS:=@aarch64 +kmod-tun +ca-bundle +ucode +ucode-mod-uci
 endef
 
 define Package/easytier/conffiles
@@ -36,8 +36,11 @@ endef
 
 define Package/easytier/install
 	$(INSTALL_DIR) $(1)/usr/bin $(1)/usr/libexec $(1)/etc/config $(1)/etc/easytier $(1)/etc/init.d
+	$(INSTALL_DIR) $(1)/usr/share/ucode/easytier
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/easytier-core $(PKG_BUILD_DIR)/easytier-cli $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/usr/libexec/easytier-run $(1)/usr/libexec/
+	$(INSTALL_DATA) ./files/usr/libexec/easytier-validate.uc $(1)/usr/libexec/
+	$(INSTALL_DATA) ./files/usr/share/ucode/easytier/*.uc $(1)/usr/share/ucode/easytier/
 	$(INSTALL_BIN) ./files/etc/init.d/easytier $(1)/etc/init.d/
 	$(INSTALL_CONF) ./files/etc/config/easytier $(1)/etc/config/
 endef

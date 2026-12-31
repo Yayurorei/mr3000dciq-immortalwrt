@@ -13,7 +13,7 @@ define Package/luci-app-easytier
   SUBMENU:=3. Applications
   TITLE:=LuCI for EasyTier
   PKGARCH:=all
-  DEPENDS:=+luci-base +rpcd-mod-ucode +easytier
+  DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-rtnl +easytier
 endef
 
 define Build/Compile

@@ -20,4 +20,5 @@
 ## 4. 安全打包与 OpenWrt 25.12 避坑共识
 - **敏感密钥零泄露**：`procd_set_param env` 会将值写进 `ubus` 注册 JSON 命令行参数，敏感密钥（如 `ET_NETWORK_SECRET`）必须用 shell 内置 `printf` + `umask 077` 写入 `0600` 临时文件并由专用包装脚本加载后 `exec`；LuCI 应用 ACL 不授予含密钥 UCI 包的原始读写权限，全部经由校验完备的 `rpcd-mod-ucode` 入口访问。
 - **ARM64 静态二进制冷启动缓存**：官方 `easytier-core --version` 在 MT7981B 上冷启动耗时 ~1.38s，RPC 状态接口应缓存版本号并保留 ≥3s 子进程超时。
+- **OpenWrt 25.12 `ucode-mod-rtnl` 导出规范**：`rtnl` 模块的常量（`RTM_GETADDR`、`NLM_F_DUMP`、`AF_INET` 等）挂在 `rtnl.const` 下而非顶层导出，必须用 `import * as rtnl from 'rtnl'; rtnl.const.RTM_GETADDR` 访问。
 - **OpenWrt `Build/Prepare` 二次展开红线**：`Build/Prepare` 经 `$(eval)` 二次展开，recipe 内避免 `$$var`，改用无 `$` 的 `find ... -exec cp {} ... \;`；CI 缓存保存须加 `!cancelled()`。

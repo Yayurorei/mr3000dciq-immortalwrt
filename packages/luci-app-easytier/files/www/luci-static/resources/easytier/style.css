@@ -1,91 +1,98 @@
-/* 继承 Argon 的文字颜色，让边框和背景随主题变化。 */
+/* 沿用 LuCI 的区块、字体和主题色，所有覆盖仅在 EasyTier 页面内生效。 */
 #view:has(> .et-app),
 .et-app,
-.et-app .et-panel {
+.et-app .et-panel,
+.et-app .et-editor {
+	box-sizing: border-box;
 	width: 100%;
 	max-width: 100%;
 	min-width: 0;
-	box-sizing: border-box;
 }
 
 .et-app {
-	--et-line: color-mix(in srgb, currentColor 15%, transparent);
-	--et-soft: color-mix(in srgb, currentColor 4%, transparent);
-	--et-brand: #3065d4;
-	--et-accent: color-mix(in srgb, #4384ff 70%, currentColor);
-	--et-green: color-mix(in srgb, #0bb688 68%, currentColor);
-	--et-amber: color-mix(in srgb, #eb9718 64%, currentColor);
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 16px;
-	padding: 0 0 20px;
+	--et-line: color-mix(in srgb, currentColor 16%, transparent);
+	--et-soft: color-mix(in srgb, currentColor 5%, transparent);
+	--et-brand: var(--primary, #4267ce);
+	--et-accent: color-mix(in srgb, var(--et-brand) 74%, currentColor);
+	--et-green: color-mix(in srgb, #00ad79 70%, currentColor);
+	--et-amber: color-mix(in srgb, #ed9514 64%, currentColor);
+	padding-bottom: 16px;
 	font-size: 14px;
-	line-height: 1.5;
+	line-height: 1.55;
 }
 
 .et-app *,
 .et-app *::before,
-.et-app *::after {
-	box-sizing: border-box;
+.et-app *::after { box-sizing: border-box; }
+.et-app [hidden] { display: none !important; }
+.et-app .et-muted { display: block; font-size: 12px; opacity: .78; overflow-wrap: anywhere; }
+.et-app .et-stack,
+.et-app .et-grid,
+.et-app .et-options,
+.et-app .et-stats,
+.et-app .et-field,
+.et-app .et-rows,
+.et-app .et-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
+	gap: 16px;
 }
 
-.et-app [hidden] { display: none !important; }
-.et-app .et-muted { font-size: 12px; opacity: .75; }
-
+.et-app .et-editor { padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; }
 .et-app .et-panel,
 .et-app .et-stat {
 	margin: 0;
-	padding: 20px;
+	padding: 18px;
 	border: 1px solid var(--et-line);
-	border-radius: 14px;
-	background: color-mix(in srgb, currentColor 2%, transparent);
-	box-shadow: 0 3px 12px rgb(0 0 0 / 3%);
+	border-radius: 9px;
+	box-shadow: none;
 }
-
+.et-app .et-panel > * + * { margin-top: 16px; }
+.et-app .et-panel > [hidden] + * { margin-top: 16px; }
+.et-app .et-panel.et-policy { border-inline-start: 3px solid var(--et-brand); }
 .et-app h2,
-.et-app h3 {
+.et-app .et-panel h3 {
 	margin: 0;
 	padding: 0;
 	border: 0;
 	background: transparent;
 	color: inherit;
 	font-size: 16px;
-	font-weight: 650;
+	font-weight: 600;
 	line-height: 1.5;
 }
-
-.et-app h2 { font-size: 24px; letter-spacing: -.5px; }
-.et-app .et-scroll + h3 { margin: 22px 0 12px; }
+.et-app h2 { font-size: 23px; }
 
 .et-app .et-bar,
 .et-app .et-title,
 .et-app .et-actions,
+.et-app .et-tabs,
 .et-app .et-modes,
 .et-app .et-toggle,
 .et-app .et-row {
 	display: flex;
 	align-items: center;
-	gap: 8px;
 	min-width: 0;
+	gap: 8px;
 }
-
-.et-app .et-bar {
-	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: 12px;
-	margin-bottom: 16px;
-}
-
-.et-app .et-header { margin: 0; }
-.et-app .et-title { gap: 20px; }
-.et-app .et-actions { flex-wrap: wrap; }
+.et-app .et-bar,
+.et-app .et-title,
+.et-app .et-actions,
+.et-app .et-modes { flex-wrap: wrap; }
+.et-app .et-bar { justify-content: space-between; gap: 12px; }
+.et-app .et-title { gap: 12px; }
+.et-app .et-actions > .et-toggle { margin-inline-end: 10px; }
+.et-app .et-save { text-align: right; }
+.et-app .et-feedback { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .et-app .et-button {
 	margin: 0;
-	padding: 7px 14px;
-	min-height: 36px;
+	padding: 6px 14px;
+	min-height: 34px;
+	height: auto;
 	border: 1px solid var(--et-line);
-	border-radius: 8px;
+	border-radius: 6px;
 	color: inherit;
 	background: transparent;
 	font: inherit;
@@ -93,50 +100,58 @@
 	white-space: nowrap;
 	cursor: pointer;
 	box-shadow: none;
-	transition: background .15s, border-color .15s;
+	text-shadow: none;
+	text-transform: none;
 }
-
 .et-app .et-button:hover { background: var(--et-soft); border-color: var(--et-accent); }
 .et-app .et-button.et-primary { color: white; background: var(--et-brand); border-color: var(--et-brand); }
-.et-app .et-button.et-primary:hover { background: #2453b8; }
+.et-app .et-button.et-primary:hover { filter: brightness(.95); }
 .et-app .et-button.et-link { color: var(--et-accent); }
-.et-app .et-button.et-remove:hover { color: #e15454; border-color: currentColor; }
-.et-app :disabled { opacity: .6; cursor: wait; }
+.et-app .et-button.et-remove:hover { color: #df5353; border-color: currentColor; }
+.et-app .et-button:disabled,
+.et-app .et-toggle input:disabled ~ * { opacity: .62; cursor: not-allowed; }
 
+/* 页签只切换内容区域，不触发 LuCI 整页跳转。 */
+.et-app .et-tabs { gap: 16px; }
+.et-app .et-tabs .et-button {
+	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	padding: 6px 2px;
+	font-size: 14px;
+}
+.et-app .et-tabs .et-button[aria-pressed="true"] {
+	color: var(--et-accent);
+	border-color: currentColor;
+	font-weight: 600;
+}
 .et-app .et-modes {
-	border-radius: 10px;
+	border-radius: 7px;
 	padding: 3px;
 	background: var(--et-soft);
 	gap: 2px;
 }
-
-.et-app .et-modes button { border-color: transparent; min-height: 32px; padding: 5px 12px; }
-.et-app .et-modes button[aria-pressed="true"] {
+.et-app .et-modes .et-button { border-color: transparent; min-height: 32px; padding: 5px 12px; }
+.et-app .et-modes .et-button[aria-pressed="true"] {
 	color: var(--et-accent);
 	background: color-mix(in srgb, currentColor 12%, transparent);
 	font-weight: 600;
 }
 
-.et-app .et-stats {
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 12px;
-}
-
+.et-app .et-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .et-app .et-stat {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 7px;
+	gap: 6px;
 	min-width: 0;
 	padding: 16px;
 	font-variant-numeric: tabular-nums;
 	overflow-wrap: anywhere;
 }
-
 .et-app .et-stat > * { max-width: 100%; }
-.et-app .et-stat strong { font-size: 18px; line-height: 28px; }
+.et-app .et-stat strong { font-size: 19px; line-height: 1.45; }
 .et-app .et-badge {
 	display: inline-flex;
 	vertical-align: middle;
@@ -148,8 +163,8 @@
 	font-size: 12px;
 	font-weight: 600;
 	line-height: 20px;
+	white-space: nowrap;
 }
-
 .et-app .et-badge::before {
 	content: "";
 	width: 6px;
@@ -157,29 +172,15 @@
 	border-radius: 50%;
 	background: currentColor;
 }
-
 .et-app .et-good { color: var(--et-green); }
 .et-app .et-warn { color: var(--et-amber); }
 .et-app .et-accent { color: var(--et-accent); }
 
-.et-app .et-grid,
-.et-app .et-options {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 16px 22px;
-}
-
+.et-app .et-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
 .et-app .et-wide { grid-column: 1 / -1; }
 .et-app .et-field,
 .et-app .et-list,
-.et-app .et-rows {
-	display: grid;
-	min-width: 0;
-	grid-template-columns: minmax(0, 1fr);
-	align-content: start;
-	gap: 7px;
-}
-
+.et-app .et-rows { gap: 7px; align-content: start; }
 .et-app .et-field label,
 .et-app .et-toggle {
 	position: relative;
@@ -190,8 +191,8 @@
 	font-size: inherit;
 	font-weight: 500;
 }
-
-.et-app .et-field input {
+.et-app .et-field input,
+.et-app .et-field select {
 	width: 100%;
 	min-width: 0;
 	max-width: none;
@@ -199,26 +200,29 @@
 	margin: 0;
 	padding: 7px 11px;
 	border: 1px solid var(--et-line);
-	border-radius: 8px;
+	border-radius: 6px;
 	color: inherit;
-	background: var(--et-soft);
+	background-color: var(--et-soft);
 	font: inherit;
 	box-shadow: none;
 }
-
+.et-app .et-field select { padding-inline-end: 30px; }
+.et-app .et-field option { color: CanvasText; background-color: Canvas; }
 .et-app .et-field input::placeholder { color: inherit; opacity: .55; }
 .et-app .et-row input { flex: 1; }
 .et-app .et-field input:focus,
+.et-app .et-field select:focus,
 .et-app .et-button:focus-visible,
 .et-app .et-toggle input:focus-visible + .et-track {
 	outline: 2px solid var(--et-accent);
 	outline-offset: 2px;
 }
 
-.et-app details { border-top: 1px solid var(--et-line); }
-.et-app summary { padding-top: 14px; cursor: pointer; font-weight: 600; }
-.et-app details[open] summary { margin-bottom: 16px; }
-.et-app .et-options { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); padding-top: 4px; }
+.et-app summary { cursor: pointer; font-size: 16px; font-weight: 600; }
+.et-app .et-options { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.et-app .et-access { padding-top: 16px; border-top: 1px solid var(--et-line); align-items: start; }
+.et-app .et-access .et-toggle { align-items: flex-start; gap: 12px; }
+.et-app .et-access .et-muted { margin-top: 3px; font-weight: 400; }
 .et-app .et-toggle { cursor: pointer; user-select: none; }
 .et-app .et-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .et-app .et-track {
@@ -228,7 +232,6 @@
 	background: color-mix(in srgb, currentColor 32%, transparent);
 	transition: background .16s;
 }
-
 .et-app .et-track::after {
 	content: "";
 	display: block;
@@ -240,19 +243,13 @@
 	box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
 	transition: transform .16s;
 }
-
 .et-app .et-toggle input:checked + .et-track { background: var(--et-brand); }
 .et-app .et-toggle input:checked + .et-track::after { transform: translateX(15px); }
 
-/* 只让表格横向滚动，长主机名不会撑开整个页面。 */
-.et-app .et-scroll {
-	max-width: 100%;
-	overflow-x: auto;
-	border: 1px solid var(--et-line);
-	border-radius: 10px;
-}
-
-.et-app .et-table {
+/* 长主机名、路由和日志不能把页面撑宽。 */
+.et-app .et-scroll { max-width: 100%; overflow-x: auto; }
+.et-app table.et-table {
+	display: table;
 	width: 100%;
 	margin: 0;
 	border: 0;
@@ -262,34 +259,71 @@
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-
 .et-app .et-table th,
 .et-app .et-table td {
+	display: table-cell;
 	padding: 11px 14px;
 	border: 0;
 	color: inherit;
 	text-align: left;
 	background: transparent;
+	white-space: nowrap;
 }
-
 .et-app .et-table th,
 .et-app .et-table tbody tr:hover { background: var(--et-soft); }
 .et-app .et-table td { border-top: 1px solid var(--et-line); }
-.et-app .et-empty { padding: 24px 10px; text-align: center; opacity: .7; }
+.et-app .et-empty { padding: 24px 10px; text-align: center; opacity: .7; background: var(--et-soft); }
+.et-app .et-checks {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0 28px;
+	padding: 0;
+	margin-bottom: 0;
+	list-style: none;
+}
+.et-app .et-checks li {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 0;
+	border-top: 1px solid var(--et-line);
+}
+.et-app .et-log {
+	display: block;
+	width: 100%;
+	height: clamp(240px, 40vh, 520px);
+	padding: 14px;
+	margin-bottom: 0;
+	border: 1px solid var(--et-line);
+	border-radius: 6px;
+	background: var(--et-soft);
+	color: inherit;
+	font: 13px/1.65 ui-monospace, monospace;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 
 @media (max-width: 960px) {
 	.et-app .et-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 640px) {
-	.et-app { gap: 12px; }
+	.et-app.et-stack, .et-app .et-stack { gap: 12px; }
 	.et-app .et-panel { padding: 14px; }
-	.et-app .et-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+	.et-app .et-grid, .et-app .et-checks { grid-template-columns: minmax(0, 1fr); }
 	.et-app .et-stats { gap: 8px; }
 	.et-app .et-stat { padding: 12px; }
 	.et-app .et-stat strong { font-size: 15px; }
-	.et-app .et-header > *, .et-app .et-modes { width: 100%; justify-content: space-between; }
-	.et-app .et-header .et-actions { gap: 5px; }
-	.et-app .et-header button, .et-app .et-modes button { flex: 1; padding: 7px; }
+	.et-app .et-bar > .et-actions, .et-app .et-tabs, .et-app .et-modes {
+		width: 100%;
+		justify-content: space-between;
+		gap: 4px;
+	}
+	.et-app .et-tabs { overflow-x: auto; }
+	.et-app .et-tabs .et-button { font-size: 13px; }
+	.et-app .et-bar .et-actions button, .et-app .et-modes button { flex: 1; padding: 6px 8px; }
 	.et-app .et-table td, .et-app .et-table th { padding: 9px 11px; }
+	.et-app .et-save .et-button { width: 100%; }
 }

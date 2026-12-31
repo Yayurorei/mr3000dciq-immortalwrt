@@ -3,6 +3,8 @@
 import { access, glob, lstat, mkdir, mkstemp, open, unlink } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
+import { ACCESS, firewallStatus, saveAccess } from 'tailscale.firewall';
+import { diagnostics, readLogs, sensitive } from 'tailscale.diagnostics';
 
 const CLI = '/usr/sbin/tailscale';
 const DAEMON = '/usr/sbin/tailscaled';
@@ -14,7 +16,8 @@ const ACTIONS = [ 'start', 'stop', 'restart', 'enable', 'disable' ];
 const NETWORK = {
 	accept_routes: false, accept_dns: true, advertise_routes: '',
 	advertise_exit_node: false, hostname: '', login_server: '',
-	exit_node: '', exit_node_allow_lan_access: false
+	exit_node: '', exit_node_allow_lan_access: false, snat_subnet_routes: true,
+	advertise_tags: '', shields_up: false, ssh: false, netfilter_mode: 'on'
 };
 const DAEMON_CONFIG = {
 	port: 41641, fw_mode: 'nftables', state_file: '/etc/tailscale/tailscaled.state',
@@ -124,19 +127,21 @@ function nodeInfo(node) {
 		ips: node.TailscaleIPs || [], online: !!node.Online, active: !!node.Active,
 		direct: !!node.CurAddr, cur_addr: node.CurAddr || '', relay: node.Relay || '',
 		rx_bytes: node.RxBytes || 0, tx_bytes: node.TxBytes || 0,
-		exit_node_option: !!node.ExitNodeOption, last_seen: node.LastSeen || ''
+		exit_node: !!node.ExitNode, exit_node_option: !!node.ExitNodeOption,
+		last_seen: node.LastSeen || '', last_write: node.LastWrite || ''
 	};
 }
 
 function authURL(info) {
 	let url = info.AuthURL;
-	if (info.BackendState == 'NeedsLogin' && type(url) == 'string' &&
+	if (info.BackendState == 'NeedsLogin' && type(url) == 'string' && !sensitive(url) &&
 	    match(url, /^https?:\/\/[^[:space:][:cntrl:]]+$/))
 		return url;
 	return '';
 }
 
 function status() {
+	let uci = cursor();
 	let installed = access(CLI, 'x') && access(DAEMON, 'x');
 	let active = running();
 	let info = (installed && active) ? readStatus() : {};
@@ -154,7 +159,7 @@ function status() {
 		installed: !!installed, running: active, enabled: enabled(), hnat_bypass: bypass.code === 0,
 		version: version || '', backend_state: info.BackendState || (installed && !active ? 'Stopped' : 'Unavailable'),
 		auth_url: authURL(info), self: nodeInfo(info.Self || {}), peers: peers,
-		prefs: preferences(cursor())
+		prefs: preferences(uci), ...firewallStatus(uci), ...diagnostics(uci, capture)
 	};
 }
 
@@ -229,6 +234,24 @@ function validCIDR(cidr) {
 }
 
 function validateNetwork(prefs, key) {
+	if (index([ 'on', 'nodivert', 'off' ], prefs.netfilter_mode) < 0)
+		return 'invalid_netfilter';
+	// 标签只接受无前缀或单个 tag: 前缀，逐项校验后再拼成一个命令参数。
+	if (prefs.advertise_tags) {
+		if (length(prefs.advertise_tags) > 4096)
+			return 'invalid_tags';
+		let tags = [];
+		for (let item in split(prefs.advertise_tags, ',')) {
+			let tag = replace(trim(item), /^tag:/i, '');
+			if (!match(tag, /^[A-Za-z0-9][A-Za-z0-9._-]*$/))
+				return 'invalid_tags';
+			if (index(tags, 'tag:' + tag) < 0)
+				push(tags, 'tag:' + tag);
+		}
+		prefs.advertise_tags = join(',', tags);
+		if (length(prefs.advertise_tags) > 4096)
+			return 'invalid_tags';
+	}
 	if (prefs.hostname && !validLabel(prefs.hostname))
 		return 'invalid_hostname';
 	if (prefs.login_server && !validServer(prefs.login_server))
@@ -299,8 +322,10 @@ function saveDaemon(args) {
 	if (type(args.log_stdout) != 'bool' || type(args.log_stderr) != 'bool' || type(args.autostart) != 'bool')
 		return failure('invalid_args');
 
-	if (!lstat('/etc/tailscale'))
-		mkdir('/etc/tailscale', 0x1c0);
+	if (!lstat('/etc/tailscale') && !mkdir('/etc/tailscale', 0x1c0))
+		return failure('state_dir_failed');
+	if (!validStateFile(args.state_file))
+		return failure('invalid_path');
 
 	let changed = persist(cursor(), DAEMON_CONFIG, args);
 	if (changed === null)
@@ -396,7 +421,7 @@ function up(args) {
 	// 未授权时 up 可能超时退出。优先采用紧随其后的 LocalAPI 快照，
 	// 状态尚未同步时只提取 CLI 单独打印的登录链接。
 	let info = readStatus();
-	let url = authURL(info);
+	let url = args.auth_key ? '' : authURL(info);
 	let state = info.BackendState || 'Unavailable';
 	if (!url && !args.auth_key && (state == 'NeedsLogin' || state == 'Starting' || state == 'Unavailable')) {
 		for (let line in split(reply.text, '\n')) {
@@ -422,6 +447,8 @@ function up(args) {
 // rpcd 按 args 校验键名和类型，方法内部再校验取值和选项之间的约束。
 const methods = {
 	status: { call: status },
+	logs: { call: () => readLogs(capture) },
+	save_access: { args: ACCESS, call: (req) => saveAccess(req.args) },
 	service: { args: { action: '' }, call: (req) => service(req.args.action) },
 	up: {
 		args: { ...NETWORK, auth_key: '', reset: false },

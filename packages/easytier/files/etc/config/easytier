@@ -1,20 +1,39 @@
-# 配好私有网络再启用。指定 config_file 后仅使用该 TOML。
+# 本地 TOML 与远程配置二选一，均留空时使用下方 UCI 网络配置。
 config easytier 'main'
 	option enabled '0'
 	option config_file ''
+	# 支持 tcp、udp、ws、wss，IPv6 主机须加方括号，如 wss://[2001:db8::1]:443/config。
+	option config_server ''
+	# 仅远程配置可选，最多 64 个英文字母、数字、点、下划线或短横线。
+	option machine_id ''
+	# UCI 与远程配置的 RPC 只允许本机访问。
+	option rpc_portal '127.0.0.1:15888'
+
 	option network_name ''
 	option network_secret ''
 	option hostname ''
 	option dev_name 'easytier0'
-	# RPC 只允许本机访问。
-	option rpc_portal '127.0.0.1:15888'
 	# 留空时使用 DHCP。固定地址示例为 10.144.144.2。
 	option ipv4 ''
+	# IPv6 地址带前缀长度，如 fd00::2/64。
+	option ipv6 ''
 	# 留空使用默认 MTU，可填 1280 到 1500。
 	option mtu ''
+	# 公共发现节点 URL，如 tcp://example.org:11010。
+	option external_node ''
+	# 可选 tcp、udp、ws、wss、wg、quic，留空使用内核默认值。
+	option default_protocol ''
+	# 可选 None、Zstd、Lzo。
+	option compression ''
+	# SOCKS5 监听端口为 1 到 65535，留空关闭。
+	option socks5 ''
 	# list peer 'tcp://example.org:11010'
 	# list proxy_network '192.168.1.0/24'
 	# list listener 'tcp://0.0.0.0:11010'
+	# list exit_node '10.144.144.1'
+	# list manual_route '192.168.2.0/24'
+	# list port_forward 'tcp://127.0.0.1:8080/10.144.144.1:80'
+	# list relay_network_whitelist 'office-*'
 	option latency_first '0'
 	option disable_p2p '0'
 	option use_smoltcp '0'
@@ -22,3 +41,14 @@ config easytier 'main'
 	option enable_exit_node '0'
 	option disable_ipv6 '0'
 	option disable_encryption '0'
+	option enable_kcp_proxy '0'
+	option disable_kcp_input '0'
+	option disable_relay_kcp '0'
+	option proxy_forward_by_system '0'
+	option multi_thread '1'
+
+	# 由 LuCI 在保存或启动时同步专属防火墙区域。
+	option ac_et_to_lan '0'
+	option ac_lan_to_et '0'
+	option ac_et_to_wan '0'
+	option ac_masq '0'

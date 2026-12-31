@@ -12,6 +12,17 @@ const errors = {
 	invalid_exit: '出口节点须为有效的主机名、域名或 IP 地址。',
 	exit_conflict: '使用出口节点时不能同时通告本机为出口。允许访问局域网需要先指定出口节点。',
 	invalid_key: '预认证密钥格式无效。',
+	invalid_tags: '标签用英文逗号分隔，以字母或数字开头，可包含点、下划线和连字符，例如 tag:router。',
+	invalid_netfilter: '请选择系统防火墙规则的处理方式。',
+	invalid_access: '请检查四项访问控制设置是否完整。',
+	missing_lan: '未找到启用的局域网区域（lan），无法设置局域网转发。',
+	missing_wan: '未找到启用的外网区域（wan 或 cpwan），无法设置外网转发。',
+	firewall_conflict: '专用段名、区域名或 tailscale0 已被其他配置占用。未改动防火墙，请先检查冲突。',
+	firewall_pending: '防火墙有尚未提交的更改，请先保存或撤销这些更改。',
+	firewall_failed: '无法读取或保存防火墙配置，请检查配置和可用空间。',
+	firewall_reload: '配置已保存，但防火墙重载失败。请检查系统日志，修复后再次保存访问控制。',
+	logs_failed: '无法读取系统日志。',
+	state_dir_failed: '无法创建状态目录，请检查可用空间和目录权限。',
 	invalid_port: '端口必须为 1 至 65535 的整数。',
 	invalid_fw: '防火墙模式仅支持 nftables 或 iptables。',
 	invalid_path: '状态文件必须位于 /etc/tailscale/ 下的已有目录中，不能使用符号链接。',
@@ -62,10 +73,15 @@ const service = declare('service', [ 'action' ]);
 
 return baseclass.extend({
 	status: declare('status'),
+	logs: declare('logs'),
+	saveAccess: declare('save_access', [
+		'ac_ts_to_lan', 'ac_lan_to_ts', 'ac_ts_to_wan', 'ac_masq'
+	]),
 	service: action => service({ action }),
 	up: declare('up', [
 		'accept_routes', 'accept_dns', 'advertise_routes', 'advertise_exit_node', 'hostname',
-		'login_server', 'exit_node', 'exit_node_allow_lan_access', 'auth_key', 'reset'
+		'login_server', 'exit_node', 'exit_node_allow_lan_access', 'snat_subnet_routes',
+		'advertise_tags', 'shields_up', 'ssh', 'netfilter_mode', 'auth_key', 'reset'
 	]),
 	down: declare('down'),
 	logout: declare('logout'),

@@ -3,6 +3,8 @@
 'require poll';
 'require tailscale.api as api';
 'require tailscale.components as C';
+'require tailscale.settings as settings';
+'require tailscale.diagnostics as diagnostics';
 
 const backendLabels = {
 	Running: '已连接', Stopped: '已断开', Starting: '连接中',
@@ -14,7 +16,7 @@ const backendLabels = {
 function stateText(s) {
 	if (!s.installed) return '未安装';
 	if (!s.running) return '服务已停止';
-	return backendLabels[s.backend_state] || s.backend_state || '等待连接';
+	return backendLabels[s.backend_state] || '等待连接';
 }
 
 function metrics(s, peers) {
@@ -27,59 +29,44 @@ function metrics(s, peers) {
 			stateText(s) + ' · ' + (s.enabled ? '开机自启' : '手动启动')),
 		C.kpi('本机 Tailscale IP', ips[0] || '—', C.hostname(local)),
 		C.kpi('在线节点', online + ' / ' + total, s.self ? '含本机' : '远端节点'),
-		C.kpi('HNAT 旁路表', s.hnat_bypass ? '已存在' : '未检测到', 'Tailscale ' + (s.version || '—'))
+		C.kpi('硬件加速与多拨', s.hnat_bypass ? '已检测到 HNAT 旁路' : '未检测到 HNAT 旁路',
+			C.campusStatus(s))
 	];
 }
 
-function settings(network, daemon, connect, save) {
-	const net = (key, title, opts) => C.field(network, key, title, opts);
-	const service = (key, title, opts) => C.field(daemon, key, title, opts);
-	const toggle = { type: 'checkbox' };
-	const common = E('div', { 'class': 'ts-grid' }, [
-		net('advertise_routes', '通告路由', {
-			placeholder: '192.168.1.0/24', note: '多个 CIDR 网段用英文逗号分隔，通告后需在控制台批准。'
-		}),
-		net('auth_key', '一次性预认证密钥', {
-			type: 'password', placeholder: '可选，留空使用浏览器登录', note: '仅用于本次连接，提交后立即清空。'
-		})
-	]);
-	const switches = E('div', { 'class': 'ts-switches' }, [
-		net('accept_routes', '接收路由', toggle),
-		net('advertise_exit_node', '通告出口节点', toggle),
-		net('accept_dns', '接受 MagicDNS', toggle)
-	]);
-	const advanced = E('details', { 'class': 'ts-advanced' }, [
-		C.label('summary', '高级设置'),
-		E('div', { 'class': 'ts-grid' }, [
-			net('hostname', '自定义主机名', { placeholder: '默认使用系统主机名' }),
-			net('login_server', 'Headscale 控制服务器 URL', { type: 'url', placeholder: '留空使用 Tailscale 官方服务' }),
-			net('exit_node', '使用出口节点', { placeholder: '节点名称或 Tailscale IP，留空停用' }),
-			net('exit_node_allow_lan_access', '使用出口节点时允许访问局域网', toggle),
-			net('reset', '连接时重置未指定的组网参数', toggle)
-		]),
-		C.label('h4', '守护进程'),
-		E('div', { 'class': 'ts-grid' }, [
-			service('port', '守护端口', { type: 'number' }),
-			service('fw_mode', '防火墙模式', { choices: [ [ 'nftables', 'nftables' ], [ 'iptables', 'iptables' ] ] }),
-			service('state_file', '状态文件', { placeholder: '/etc/tailscale/tailscaled.state' }),
-			service('autostart', '开机自启', toggle)
-		]),
-		E('div', { 'class': 'ts-switches' }, [
-			service('log_stdout', '记录标准输出', toggle),
-			service('log_stderr', '记录错误输出', toggle)
-		]),
-		E('div', { 'class': 'ts-row ts-footer' }, [
-			C.label('span', '守护进程设置单独保存。', 'ts-note'),
-			C.button('保存守护进程设置', save, 'ts-action')
-		])
-	]);
-	return E('section', { 'class': 'ts-panel' }, [
-		C.label('h3', '组网参数'), common, switches, advanced,
-		E('div', { 'class': 'ts-row ts-footer' }, [
-			C.label('span', '连接时应用以上组网参数。', 'ts-note'),
-			C.button('应用并连接', connect, 'ts-primary ts-action')
-		])
-	]);
+// 切换时仅隐藏面板，保留未提交的设置、选中的登录链接和日志位置。
+function tabs(panels, change) {
+	const bar = E('div', { 'class': 'ts-tabs', role: 'tablist', 'aria-label': 'Tailscale 管理' });
+	const buttons = panels.map(([title, panel], i) => {
+		const button = C.button(title, () => select(i), 'ts-tab');
+		button.id = 'ts-tab-' + i;
+		button.setAttribute('role', 'tab');
+		button.setAttribute('aria-controls', panel.id = 'ts-panel-' + i);
+		panel.setAttribute('role', 'tabpanel');
+		panel.setAttribute('aria-labelledby', button.id);
+		bar.appendChild(button);
+		return button;
+	});
+	function select(current) {
+		buttons.forEach((button, i) => {
+			button.setAttribute('aria-selected', String(i === current));
+			button.tabIndex = i === current ? 0 : -1;
+			panels[i][1].hidden = i !== current;
+		});
+		change(current);
+	}
+	bar.addEventListener('keydown', ev => {
+		const i = buttons.indexOf(ev.target);
+		const count = buttons.length;
+		const next = { ArrowRight: (i + 1) % count, ArrowLeft: (i + count - 1) % count,
+			Home: 0, End: count - 1 }[ev.key];
+		if (next == null) return;
+		ev.preventDefault();
+		select(next);
+		buttons[next].focus();
+	});
+	select(0);
+	return { bar, select };
 }
 
 // 每个字段独立跟踪编辑，首次启动后仍能读到守护进程返回的真实配置。
@@ -89,19 +76,30 @@ function bindFields(fields) {
 		input.addEventListener('input', () => edited.add(key));
 		input.addEventListener('change', () => edited.add(key));
 	}
-	return function(prefs) {
+	function sync(prefs) {
 		for (const [key, input] of Object.entries(fields)) {
 			if (key === 'auth_key' || key === 'reset' || edited.has(key) || document.activeElement === input) continue;
 			const value = prefs[key];
 			if (value == null) continue;
 			if (input.type === 'checkbox') input.checked = !!value;
 			else if (input.value !== String(value)) {
-				if (input.tagName === 'SELECT' && !Array.from(input.options).some(opt => opt.value === value))
-					input.add(new Option(value, value));
+				if (input.tagName === 'SELECT' && !Array.from(input.options).some(opt => opt.value === value)) {
+					input.selectedIndex = -1;
+					continue;
+				}
 				input.value = value;
 			}
 		}
+	}
+	// 只清除已成功提交且未被继续编辑的字段。
+	sync.saved = values => {
+		for (const key of edited) {
+			const input = fields[key];
+			const value = input.type === 'checkbox' ? input.checked : input.value.trim();
+			if (String(value) === String(values[key])) edited.delete(key);
+		}
 	};
+	return sync;
 }
 
 function readFields(fields) {
@@ -132,7 +130,7 @@ return view.extend({
 			}));
 		}
 
-		const network = {}, daemon = {};
+		const network = {}, daemon = {}, access = {};
 		const badge = E('span', { role: 'status' }, [ C.pill('读取中') ]);
 		const feedback = E('div', { role: 'status' });
 		const warning = E('div', { role: 'alert', 'class': 'ts-error' });
@@ -145,22 +143,32 @@ return view.extend({
 		const start = C.button('启动', () => service('start', '启动'));
 		const stop = C.button('停止', () => service('stop', '停止'));
 		const restart = C.button('重启', () => service('restart', '重启'));
-		const up = C.button('连接 (Up)', connect, 'ts-primary');
-		const down = C.button('断开 (Down)', () => confirm('断开', () => api.down()));
-		const logout = C.button('注销 (Logout)', () => confirm('注销', () => api.logout()), 'ts-danger');
-		const panel = settings(network, daemon, connect, save);
+		const up = C.button('连接', reconnect, 'ts-primary');
+		up.title = '使用已保存的组网设置连接';
+		const down = C.button('断开', () => confirm('断开', () => api.down()));
+		const logout = C.button('注销', () => confirm('注销', () => api.logout()), 'ts-danger');
+		const config = settings.create(network, daemon, access, connect, save, saveAccess);
+		const diag = diagnostics.create();
 		const readonly = L.hasViewPermission() === false;
-		if (readonly)
-			panel.querySelectorAll('input, select').forEach(input => { input.disabled = true; });
 		const syncNetwork = bindFields(network);
 		const syncDaemon = bindFields(daemon);
-		const root = E('div', { 'class': 'ts-app' }, [
-			E('div', { 'class': 'ts-row ts-header' }, [
-				E('div', { 'class': 'ts-row' }, [ C.label('h2', 'Tailscale'), badge ]),
-				E('div', { 'class': 'ts-row ts-toolbar' }, [ start, stop, restart, up, down, logout ])
-			]),
-			warning, feedback, cards, login, panel,
+		const syncAccess = bindFields(access);
+		const version = C.label('span', '', 'ts-note');
+		const overview = E('div', { 'class': 'ts-stack' }, [
+			E('div', { 'class': 'ts-row ts-toolbar' }, [ start, stop, restart, up, down, logout ]),
+			cards, login,
 			E('section', { 'class': 'ts-panel' }, [ C.label('h3', '节点列表'), nodes ])
+		]);
+		let logsVisible = false;
+		const nav = tabs([
+			[ '总览与节点', overview ], [ '子网与组网设置', config.element ], [ '接口与日志', diag.element ]
+		], current => {
+			logsVisible = current === 2;
+			if (logsVisible) diag.refreshLogs();
+		});
+		const root = E('div', { 'class': 'ts-app' }, [
+			E('div', { 'class': 'ts-row' }, [ C.label('h2', 'Tailscale'), badge, version ]),
+			nav.bar, warning, feedback, overview, config.element, diag.element
 		]);
 
 		function updateButtons() {
@@ -170,6 +178,9 @@ return view.extend({
 			up.disabled = locked;
 			stop.disabled = restart.disabled = logout.disabled = locked || !running;
 			down.disabled = locked || !running || state.backend_state === 'Stopped';
+			config.element.querySelectorAll('input, select').forEach(input => {
+				input.disabled = readonly || !state || !state.installed;
+			});
 			root.querySelectorAll('.ts-action').forEach(btn => { btn.disabled = locked; });
 			root.setAttribute('aria-busy', String(busy));
 		}
@@ -179,7 +190,7 @@ return view.extend({
 			if (url === lastLogin) return;
 			lastLogin = url;
 			if (url === null) login.replaceChildren();
-			else login.replaceChildren(C.loginBanner(url, connect));
+			else login.replaceChildren(C.loginBanner(url, reconnect));
 			updateButtons();
 		}
 
@@ -204,6 +215,12 @@ return view.extend({
 				nodes.replaceChildren(C.nodeTable(self, peers));
 				lastNodes = snapshot;
 			}
+			version.textContent = s.version || '';
+			const ac = s.access_control || {};
+			syncAccess({ ac_ts_to_lan: ac.ts_to_lan, ac_lan_to_ts: ac.lan_to_ts,
+				ac_ts_to_wan: ac.ts_to_wan, ac_masq: ac.masq });
+			config.update(s);
+			diag.update(s);
 			syncNetwork(s.prefs || {});
 			syncDaemon({ ...s.prefs, autostart: s.enabled });
 			updateButtons();
@@ -233,10 +250,15 @@ return view.extend({
 			feedback.textContent = '正在' + title + '…';
 			try {
 				const result = await action();
-				pendingUrl = result.auth_url || '';
-				const needsLogin = result.backend_state === 'NeedsLogin' || !!pendingUrl;
-				showLogin(needsLogin ? pendingUrl : null);
-				feedback.textContent = needsLogin ? '' : title + '请求已完成。';
+				feedback.textContent = title + '成功。';
+				if (result.backend_state) {
+					pendingUrl = result.auth_url || '';
+					if (result.backend_state === 'NeedsLogin' || pendingUrl) {
+						showLogin(pendingUrl);
+						nav.select(0);
+						feedback.textContent = '请通过下方链接完成登录。';
+					}
+				}
 			} catch (err) {
 				feedback.className = 'ts-error';
 				feedback.textContent = title + '失败。' + (err.message || '请稍后重试。');
@@ -250,6 +272,7 @@ return view.extend({
 		function confirm(title, action) {
 			let message = '';
 			if (title === '注销') message = '注销会移除本机登录凭据，之后需要重新授权。';
+			if (title === '保存访问控制') message = '保存后会重载防火墙。';
 			if (title === '保存守护进程设置') message = '修改守护进程参数会重启运行中的服务。';
 			C.confirmAction(title, message + '操作可能中断通过 Tailscale 建立的管理连接，确定继续吗？',
 				() => execute(title, action));
@@ -261,6 +284,11 @@ return view.extend({
 			else confirm(title, call);
 		}
 
+		// 总览只使用已保存的组网设置，不读取其他标签页中的密钥或草稿。
+		function reconnect() {
+			execute('连接', () => api.up());
+		}
+
 		function connect() {
 			function submit() {
 				if (busy) return;
@@ -268,7 +296,11 @@ return view.extend({
 				if (!values) return;
 				network.auth_key.value = '';
 				network.reset.checked = false;
-				execute('连接', () => api.up(values));
+				execute('连接', async () => {
+					const result = await api.up(values);
+					syncNetwork.saved(values);
+					return result;
+				});
 			}
 			if (network.reset.checked)
 				C.confirmAction('重置并连接', '未指定的组网参数将恢复默认值，可能影响当前连接。', submit);
@@ -277,7 +309,20 @@ return view.extend({
 
 		function save() {
 			const values = readFields(daemon);
-			if (values) confirm('保存守护进程设置', () => api.saveDaemon(values));
+			if (values) confirm('保存守护进程设置', async () => {
+				const result = await api.saveDaemon(values);
+				syncDaemon.saved(values);
+				return result;
+			});
+		}
+
+		function saveAccess() {
+			const values = readFields(access);
+			if (values) confirm('保存访问控制', async () => {
+				const result = await api.saveAccess(values);
+				syncAccess.saved(values);
+				return result;
+			});
 		}
 
 		// LuCI 可能在挂载前触发首次轮询。首次请求也走同一入口，避免并发读取。
@@ -287,6 +332,7 @@ return view.extend({
 			else if (mounted) return poll.remove(tick);
 			if (busy || reading || Date.now() - lastRead < 4000) return;
 			lastRead = Date.now();
+			if (logsVisible) diag.refreshLogs();
 			reading = true;
 			return refresh().finally(() => { reading = false; });
 		}
