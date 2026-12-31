@@ -67,7 +67,7 @@ local function publish(old,c,s,q)
     local before=F.read()
     F.owned(before,old)
     s.hnat_flush_on_failover=c.cfg.global.hnat_flush_on_failover
-    s.topology={ingress=c.ingress,local4=c.local4,parent=c.cfg.global.parent,portal_hosts=c.portal_hosts}
+    s.topology={ingress=c.ingress,local4=c.local4,parent=c.cfg.global.parent,portal_hosts=c.portal_hosts,shadow_wans=c.shadow_wans}
     local script=F.render(c,s,before~=nil)
     assert(F.nft({'-c','-f','-'},script),'forwarding_compile_failed')
     s.kernel=F.compile(s,c)

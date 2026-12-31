@@ -13,6 +13,12 @@ local deadline
 local load_state
 local mark=U.mark
 local function device(s)return type(s)=='string'and #s<=32 and s:match('^[%w_.%-]+$')end
+-- 排除常见隧道与容器虚拟接口，避免把 VPN 默认出口误判为物理校园网父口。
+local function is_tunnel(dev)
+    return dev:match('^tailscale') or dev:match('^easytier') or dev:match('^wg')
+        or dev:match('^tun') or dev:match('^tap') or dev:match('^utun') or dev:match('^zt')
+        or dev:match('^docker') or dev:match('^veth')
+end
 local function quote(s)return '"'..s..'"'end
 local function run(argv,input)
     local remaining=deadline and deadline-U.now()or 4
@@ -161,7 +167,7 @@ local function context()
             lan_device=values.device or values.ifname
         end
         assert(device(lan_device),'forwarding_lan_missing')
-        local c={cfg=cfg,boot_id=U.boot(),controls={},zone=zone,lan=lan_device,outlets={},local4={}}
+        local c={cfg=cfg,boot_id=U.boot(),controls={},zone=zone,lan=lan_device,outlets={},local4={},shadow_wans={}}
         local upstream={}
         for _,dev in ipairs(wan_devices(cfg)) do upstream[dev]=true end
         c.ingress={lan_device}
@@ -185,12 +191,28 @@ local function context()
         table.sort(c.ingress)
         for _,a in ipairs(lan['ipv4-address']or{})do if U.ip(a.address)then c.local4[#c.local4+1]=U.subnet(a.address,a.mask or 32)end end
         -- Preserve connected internal routes, excluding the physical campus WAN
-        -- and its MACVLANs. fw4 continues to decide whether forwarding is allowed.
+        -- and its MACVLANs. In wireless mode, if a plugged-in physical WAN port
+        -- still owns a default route in table main, include it in shadow_wans so
+        -- fib daddr oifname @wan_candidates and output rules redirect traffic to
+        -- the authenticated wireless outlets instead of blackholing on WAN.
         do
             local family='-4'
             local success,r=run({'/sbin/ip',family,'-j','route','show','table','main'})
             assert(success,'forwarding_route_read_failed')
-            for _,route in ipairs(assert(U.decode(r.out),'forwarding_route_read_failed'))do
+            local routes=assert(U.decode(r.out),'forwarding_route_read_failed')
+            if U.wireless(cfg) then
+                local seenShadow={}
+                for _,route in ipairs(routes) do
+                    local d=route.dev
+                    if route.dst=='default' and device(d) and not upstream[d] and not seenDev[d] and not is_tunnel(d) and not seenShadow[d] then
+                        seenShadow[d]=true
+                        upstream[d]=true
+                        c.shadow_wans[#c.shadow_wans+1]=d
+                    end
+                end
+                table.sort(c.shadow_wans)
+            end
+            for _,route in ipairs(routes)do
                 if route.dst and route.dst~='default'and route.dev and not upstream[route.dev] and route.scope=='link'then
                     if U.cidr(route.dst) then c.local4[#c.local4+1]=route.dst end
                 end
@@ -297,8 +319,14 @@ function M.render(c,state,existing)
     end
     for _,name in ipairs({'restore_active','assign_lan','assign_output','output_guard_chain'}) do add('add','chain',name) end
     local function rule(name,expr) add('add','rule',name..' '..expr) end
-    local wan,live,ingress,bound={},{},{},{}
-    for _,dev in ipairs(wan_devices(c.cfg)) do wan[#wan+1]=quote(dev) end
+    local wan,wanSeen,live,ingress,bound={},{},{},{},{}
+    for _,dev in ipairs(wan_devices(c.cfg)) do
+        if not wanSeen[dev] then wanSeen[dev]=true;wan[#wan+1]=quote(dev) end
+    end
+    for _,dev in ipairs(c.shadow_wans or {}) do
+        assert(device(dev),'forwarding_invalid_config')
+        if not wanSeen[dev] then wanSeen[dev]=true;wan[#wan+1]=quote(dev) end
+    end
     for _,dev in ipairs(c.ingress or {c.lan}) do assert(device(dev));ingress[#ingress+1]=quote(dev) end
     for _,o in ipairs(c.controls or {}) do bound[#bound+1]=o.ip end
     local bySlot={}

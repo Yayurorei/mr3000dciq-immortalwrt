@@ -22,7 +22,7 @@ function M.run()
     assert(not caps.offload_conflict,'offload_conflict')
     assert(caps.ready,'dependencies_missing')
     local c=F.context()
-    assert(U.equal(s.topology,{ingress=c.ingress,local4=c.local4,parent=c.cfg.global.parent,portal_hosts=c.portal_hosts}),'topology_changed')
+    assert(U.equal(s.topology,{ingress=c.ingress,local4=c.local4,parent=c.cfg.global.parent,portal_hosts=c.portal_hosts,shadow_wans=c.shadow_wans}),'topology_changed')
     local fw=assert(F.read('fw4'),'forwarding_fw4_read_failed')
     R.check_policy()
     for _,ctrl in ipairs(s.controls or {}) do

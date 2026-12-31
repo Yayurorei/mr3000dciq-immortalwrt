@@ -2,6 +2,13 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列（已清理过时中间调试与旧版失败记录）。
 
+## 双模实机满载压测（有线 48.2m + 无线 30m）与 `shadow_wans` P0 修复复验（2026-12-31 14:18）· PASS
+
+- **`shadow_wans` P0 发现与修复**：有线切无线时若物理 `wan` 仍插未认证校园网网线，主路由表 `default dev wan (metric 0)` 会抢占 `fib daddr oifname` 导致局域网黑洞；已在 `forwarding.lua` / `commit.lua` / `audit.lua` 自动探测非隧道抢占默认口纳入 `@wan_candidates`/`@wan_devices`（不入 `@live`、排除 `@local4`）并纳入拓扑审计，独立 Reviewer 复验双仓一致、0 CRLF 与离线回归 PASS。
+- **有线双拨压测（48.2m / 182 采样，Windows `WLAN` `IP_UNICAST_IF` 直连路由器）**：`0` 掉线（`both_off=0/182`）、峰值 `↓90.61M / ↑73.08M`、L1 `0` 丢包、`gen=4`、`audit=ok`、CPU max `0.44`、RAM min `282.8 MB`、温度 `48~61°C`、视频分片 `653/653`。
+- **无线双拨压测（30m / 113 采样，插未认证 `wan` 网线直连压测）**：`0` 掉线、`0` 黑洞（`both_off=0/113`）、峰值 `↓91.27M / ↑62.24M`（14.6 GB）、L1 `0` 丢包、`q4_sch0_ticks=0`、`gen=6`、CPU max `0.50`、RAM min `275.5 MB`、温度 `48~61°C`、视频分片 `420/420`。
+- **可后续优化项（非阻塞）**：满载下载（4 线程 HTTPS:443）与 1080p 视频（HTTPS:443）同落入 HQoS L2（`q33`），导致下载满载期间出现部分视频重缓冲与延迟抬升（`p95≈138~151ms`），后续可按需在 `mtk-hqos-tier` 对长流大流量（如 `ct bytes > 20M`）自动降级 L3/L4。
+
 ## 三 LuCI 应用统一校园网视觉样式与标准底部保存栏独立审计（2026-12-31 11:57）· PASS
 
 - **范围与结论**：仅定向审计三应用前端静态资源变更（后端 `rpcd/ucode`、`acl.d`、`menu.d`、`Makefile`、防火墙/网络模块及 `campus-portal` Lua 后端未改动，直接复用已通过结论）。**总体 PASS（P0: 0，P1: 0，P2: 1）**。
