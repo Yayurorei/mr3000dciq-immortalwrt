@@ -937,8 +937,9 @@ return view.extend({
 
 	builtinPinSpecs: function() {
 		var services = (this.cap && this.cap.services) || {};
-		var tsPort = String((services.tailscale && services.tailscale.port) || 41642);
+		var tsPort = String((services.tailscale && services.tailscale.port) || 41641);
 		var npGid = String((services.natpierce && services.natpierce.gid) || 6550);
+		var etGid = String((services.easytier && services.easytier.gid) || 6551);
 		return {
 			tailscale: {
 				key: 'tailscale',
@@ -972,12 +973,12 @@ return view.extend({
 				name: 'EasyTier',
 				label: 'EasyTier（自动配置）',
 				scope: 'output',
-				match_type: 'udp_sport',
-				match_value: '11010',
+				match_type: 'skgid',
+				match_value: etGid,
 				inbound_udp_port: '11010',
 				priority: 30,
-				summary: '源 UDP 11010 · 入站 UDP 11010',
-				shortDesc: '自动配置 · UDP 11010'
+				summary: '进程组 GID ' + etGid + ' · 入站 UDP 11010',
+				shortDesc: '自动配置 · GID ' + etGid + ' / UDP 11010'
 			},
 			zerotier: {
 				key: 'zerotier',
@@ -1000,7 +1001,7 @@ return view.extend({
 		var specs = this.builtinPinSpecs();
 		if (p.id === 'pin_ts' || (p.match_type === 'fwmark' && /^0x0*80000\/0x0*ff0000$/i.test(String(p.match_value || '').trim()))) return 'tailscale';
 		if (p.id === 'pin_np' || (p.match_type === 'skgid' && String(p.match_value || '').trim() === specs.natpierce.match_value)) return 'natpierce';
-		if (p.id === 'pin_et' || (p.match_type === 'udp_sport' && String(p.match_value || '').trim() === '11010')) return 'easytier';
+		if (p.id === 'pin_et' || (p.match_type === 'skgid' && String(p.match_value || '').trim() === specs.easytier.match_value) || (p.match_type === 'udp_sport' && String(p.match_value || '').trim() === '11010')) return 'easytier';
 		if (p.id === 'pin_zt' || (p.match_type === 'udp_sport' && String(p.match_value || '').trim() === '9993')) return 'zerotier';
 		return 'custom';
 	},

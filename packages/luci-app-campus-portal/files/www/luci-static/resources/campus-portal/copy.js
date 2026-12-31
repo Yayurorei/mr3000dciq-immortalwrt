@@ -86,7 +86,7 @@ var pinPresets = [
 	{
 		key: 'tailscale',
 		label: 'Tailscale',
-		data: { name: 'Tailscale', scope: 'output', match_type: 'fwmark', match_value: '0x00080000/0x00ff0000', sticky_failover: '1', priority: 20, inbound_udp_port: '41642' }
+		data: { name: 'Tailscale', scope: 'output', match_type: 'fwmark', match_value: '0x00080000/0x00ff0000', sticky_failover: '1', priority: 20, inbound_udp_port: '41641' }
 	},
 	{
 		key: 'easytier',

@@ -152,6 +152,9 @@ start_service() {
 		(umask 077 && printf '%s' "$secret" > "$secret_file") || return 1
 	fi
 
+	# 固定进程组 GID 6551，与校园网多拨 pin_et (skgid=6551) 对齐，同时保持 root UID 读写 TUN。
+	group_exists easytier || group_add easytier 6551
+
 	procd_open_instance
 	if [ -n "$file" ]; then
 		procd_set_param command /usr/bin/easytier-core --config-file "$file"
@@ -172,6 +175,7 @@ start_service() {
 		fi
 		append_uci_options
 	fi
+	procd_set_param group easytier
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

@@ -2,6 +2,8 @@
 
 > 按时间降序精炼记录关键变更（已清理过时中间排错条目）。
 
+- **2026-12-31 14:37**：完成发布前全量架构总审与全部 8 项缺陷修复（2 P0 + 3 P1 + 3 P2）：为 `luci-app-natpierce` 与 `mr3000dciq.config` 补齐 `iptables-nft`（根治皎月连创建虚拟网卡时调用 `iptables` 缺失 panic）；新增 `natpierce`（GID 6550）与 `easytier`（GID 6551）独立进程组并对齐 `campus-portal` 内穿固定出口 `skgid` 预设与安装检测；`forwarding.lua` 的 `is_tunnel()` 补入 `^natpierce` 并自动将已授权转发至 `cpwan` 的隧道区（如 `tailscale_ui`/`easytier_ui`）在线设备纳入 `@managed_ingress` 以支持 Exit Node；`collect_artifacts.sh` 补齐收集全部 8 个自研 APK；统一 Tailscale 端口兜底 `41641` 并收紧无线 MAC 继承边界。独立 Reviewer 8/8 复验 PASS，用户态热部署实机验证 `natpierce` 已以 `Uid=0, Gid=6550` 运行。
+
 - **2026-12-31 14:18**：同步 `multi-mt7981` 无线模式 `shadow_wans` P0 修复（`forwarding.lua` / `commit.lua` / `audit.lua`），解决有线切无线或无线模式下插着未认证 `wan` 网线时主路由表 metric 0 默认路由导致局域网黑洞的问题；经独立 Reviewer 复验 PASS 并通过实机有线（48.2 分钟）+ 无线（30 分钟）双模满载压测（均 0 掉线、L1 队列 0 丢包）。
 
 - **2026-12-31 11:59**：恢复 `luci-app-campus-portal` 原版高质感视觉样式（`style.css` / `components.js` 还原至 `7fcb661` 并保留「流控」接入标准底部栏与总览容量即时同步），并将 `luci-app-tailscale` 与 `luci-app-easytier` 全面统一为与校园网多拨完全一致的视觉设计体系（同源暗/亮 Argon 配色 Token、圆角卡片头底条、蓝色下划线标签栏、胶囊开关、全宽布局），同时三套应用均保留 LuCI 25.12 标准底部「保存并应用 / 保存 / 重置」操作栏与全部后端安全隔离；经独立 Reviewer 审计（0 P0 / 0 P1，并顺手修复 1 项 `AuthURL` 回退 P2）后热部署至 `192.168.1.1` 实机验证 16/16 静态资源与全部 RPC 正常。

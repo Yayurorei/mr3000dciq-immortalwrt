@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-natpierce
 PKG_VERSION:=26.8.22
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0-only AND Proprietary
 # 上游标签归档内还有一层同名目录。只打包 LuCI 和服务，跳过联网 postinst。
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
@@ -22,7 +22,7 @@ define Package/luci-app-natpierce
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Natpierce with offline arm64 binary
-  DEPENDS:=@aarch64 +luci-base +luci-lib-nixio +luci-compat +kmod-tun +curl
+  DEPENDS:=@aarch64 +luci-base +luci-lib-nixio +luci-compat +kmod-tun +iptables-nft +curl
 endef
 
 define Package/luci-app-natpierce/conffiles
@@ -54,7 +54,7 @@ define Package/luci-app-natpierce/install
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci $(1)/usr/share/natpierce $(1)/etc/config $(1)/etc/init.d
 	$(CP) $(PKG_BUILD_DIR)/$(PKG_NAME)/luasrc/* $(1)/usr/lib/lua/luci/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/$(PKG_NAME)/root/etc/config/natpierce $(1)/etc/config/
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/$(PKG_NAME)/root/etc/init.d/natpierce $(1)/etc/init.d/
+	$(INSTALL_BIN) ./files/etc/init.d/natpierce $(1)/etc/init.d/natpierce
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/$(PKG_NAME)/root/usr/share/natpierce/*.sh $(1)/usr/share/natpierce/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/natpierce $(1)/usr/share/natpierce/natpierce
 endef

@@ -176,11 +176,12 @@ function M.capabilities(bus,snapshot,target)
             match_value='0x00080000/0x00ff0000'
         },
         natpierce={
-            installed=not not (np_old or f.access('/sys/class/net/natpierce')),
+            installed=not not (np_old or f.access('/usr/share/natpierce/natpierce') or f.access('/sys/class/net/natpierce')),
             gid=(np_old and tonumber(np_old.gid)) or 6550
         },
         easytier={
-            installed=not not (f.access('/usr/bin/easytier-core') or f.access('/usr/sbin/easytier-core'))
+            installed=not not (f.access('/usr/bin/easytier-core') or f.access('/usr/sbin/easytier-core')),
+            gid=6551
         },
         zerotier={
             installed=not not (f.access('/usr/bin/zerotier-one') or f.access('/usr/sbin/zerotier-one'))

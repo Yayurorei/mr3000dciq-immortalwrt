@@ -2,6 +2,14 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列（已清理过时中间调试与旧版失败记录）。
 
+## 发布前总审 8 项修复（2 P0 + 3 P1 + 3 P2）极速定向复验（2026-12-31 14:35）· PASS
+
+- **总体结论**：8/8 缺陷修复 + 离线回归与静态门禁全部 **PASS**（未重复测试已通过项，未修改业务代码）。
+- **P0 修复（2/2 PASS）**：`luci-app-natpierce/Makefile` 已加 `+iptables-nft` 且 `mr3000dciq.config` 已启 `CONFIG_PACKAGE_iptables-nft=y`（不触碰 `apply_custom.sh` 黑名单）；`init.d/natpierce` 以 `group_add natpierce 6550` + `procd_set_param group natpierce` 运行且 `Makefile`（`PKG_RELEASE:=2`）正确安装，`system.lua` `natpierce.installed` 已含 `/usr/share/natpierce/natpierce`。
+- **P1 修复（3/3 PASS）**：`forwarding.lua` `is_tunnel()` 已含 `^natpierce`；`context()` 自动将启用 `dest=='cpwan'` 隧道区在线设备纳入 `c.ingress`/`c.ingress_zone` 且 `fw4()` 按区分别核验不破坏默认 `br-lan` 路径；`init.d/easytier` 以 `group easytier`（GID `6551`）运行，`system.lua` 导出 `easytier.gid=6551`，`copy.js`/`overview-v25.js` 改用 `skgid=6551` + `inbound_udp_port='11010'` 且 `detectPinServiceKey` 兼容新旧规则。
+- **P2 修复（3/3 PASS）**：`collect_artifacts.sh` 已收齐全部 8 个自研 APK；`copy.js` 与 `overview-v25.js` Tailscale 端口兜底统一为 `41641`；`config.lua` 无线模式仅在 `old and U.wireless(old)` 时继承 `previous[o.id].mac`。
+- **离线回归与门禁（PASS）**：`tests/v2/run.py` Lua 5.1 语法 33/33 与全部 53/53 非基线用例（含新增 `managed_ingress` 断言）全绿；5/5 双仓同步文件 SHA256 字节一致；`bash -n`/`sh -n`/`node --check` 与 10/10 改动文件 `0 CRLF` 全过。
+
 ## 双模实机满载压测（有线 48.2m + 无线 30m）与 `shadow_wans` P0 修复复验（2026-12-31 14:18）· PASS
 
 - **`shadow_wans` P0 发现与修复**：有线切无线时若物理 `wan` 仍插未认证校园网网线，主路由表 `default dev wan (metric 0)` 会抢占 `fib daddr oifname` 导致局域网黑洞；已在 `forwarding.lua` / `commit.lua` / `audit.lua` 自动探测非隧道抢占默认口纳入 `@wan_candidates`/`@wan_devices`（不入 `@live`、排除 `@local4`）并纳入拓扑审计，独立 Reviewer 复验双仓一致、0 CRLF 与离线回归 PASS。

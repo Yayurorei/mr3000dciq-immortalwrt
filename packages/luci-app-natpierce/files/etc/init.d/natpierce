@@ -1,0 +1,90 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=99
+STOP=10
+
+CONF_FILE="natpierce"
+PROG_BIN="/usr/share/natpierce/natpierce"
+PROG_NAME="natpierce"
+LOG_FILE="/var/log/natpierce.log"
+# 固定进程组 GID 6550，与校园网多拨 pin_np (skgid=6550) 严格对齐，同时保留 root UID 以创建 TUN 和规则。
+NP_GROUP="natpierce"
+NP_GID="6550"
+
+# 统一日志记录函数
+log() {
+	if [ -f "$LOG_FILE" ] && [ "$(wc -l < "$LOG_FILE")" -gt 1000 ]; then
+		tail -n 500 "$LOG_FILE" > "${LOG_FILE}.tmp" && mv "${LOG_FILE}.tmp" "$LOG_FILE"
+	fi
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] [service] $1" >> "$LOG_FILE"
+}
+
+get_config() {
+	config_get_bool enabled "$1" enabled 0
+	config_get port "$1" port 33272
+}
+
+start_service() {
+	if [ ! -x "$PROG_BIN" ]; then
+		log "错误: 主程序二进制文件缺失或无执行权限 ($PROG_BIN)"
+		return 1
+	fi
+
+	config_load "$CONF_FILE"
+	config_foreach get_config "$CONF_FILE"
+
+	if [ "x$enabled" != "x1" ]; then
+		log "服务未启用 (enabled=0)，跳过启动。"
+		return 0
+	fi
+
+	group_exists "$NP_GROUP" || group_add "$NP_GROUP" "$NP_GID"
+
+	log "正在启动 natpierce 服务 (绑定端口: $port, GID: $NP_GID)..."
+
+	procd_open_instance "$PROG_NAME"
+	procd_set_param command /bin/sh -c "exec \"$PROG_BIN\" -p \"$port\" >> \"$LOG_FILE\" 2>&1"
+	procd_set_param group "$NP_GROUP"
+	procd_set_param respawn
+	procd_close_instance
+
+	log "natpierce 服务启动指令已发出。"
+}
+
+stop_service() {
+	log "正在停止 natpierce 服务..."
+
+	local pids p
+	pids=$(pgrep -x "$PROG_NAME" 2>/dev/null)
+
+	if [ -z "$pids" ]; then
+		log "未检测到运行中的 natpierce 进程。"
+		return 0
+	fi
+
+	log "发现进程 PID: $pids，尝试发送 SIGTERM 终止信号..."
+	for p in $pids; do
+		kill "$p" 2>/dev/null
+	done
+
+	local i=0
+	while [ "$i" -lt 5 ]; do
+		pgrep -x "$PROG_NAME" >/dev/null 2>&1 && sleep 1 || break
+		i=$((i+1))
+	done
+
+	pids=$(pgrep -x "$PROG_NAME" 2>/dev/null)
+	if [ -n "$pids" ]; then
+		log "进程未在 5 秒内退出，发送 SIGKILL (kill -9) 强行杀掉进程..."
+		for p in $pids; do
+			kill -9 "$p" 2>/dev/null
+		done
+	else
+		log "进程已正常退出。"
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger "$CONF_FILE"
+}

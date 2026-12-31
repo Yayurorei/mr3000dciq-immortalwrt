@@ -222,8 +222,8 @@ function M.validate(input,old,activation)
         assert(text(o.account or "",16),"invalid_account")
         local m=o.mac
         if U.wireless(c) then
-            -- 无线 STA 由射频驱动自带独立硬件 MAC，留空表示直接跟随真实硬件 MAC。
-            if m==nil then m=previous[o.id] and previous[o.id].mac or "" end
+            -- 无线 STA 由射频驱动自带独立硬件 MAC，留空表示直接跟随真实硬件 MAC；有线切无线不继承旧虚拟 MAC。
+            if m==nil then m=(old and U.wireless(old) and previous[o.id] and previous[o.id].mac) or "" end
             assert(type(m)=="string","invalid_mac")
             if m~="" then
                 assert(mac(m),"invalid_mac");m=m:lower()

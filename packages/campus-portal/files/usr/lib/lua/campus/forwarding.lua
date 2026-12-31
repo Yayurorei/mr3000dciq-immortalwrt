@@ -15,7 +15,7 @@ local mark=U.mark
 local function device(s)return type(s)=='string'and #s<=32 and s:match('^[%w_.%-]+$')end
 -- 排除常见隧道与容器虚拟接口，避免把 VPN 默认出口误判为物理校园网父口。
 local function is_tunnel(dev)
-    return dev:match('^tailscale') or dev:match('^easytier') or dev:match('^wg')
+    return dev:match('^tailscale') or dev:match('^easytier') or dev:match('^natpierce') or dev:match('^wg')
         or dev:match('^tun') or dev:match('^tap') or dev:match('^utun') or dev:match('^zt')
         or dev:match('^docker') or dev:match('^veth')
 end
@@ -171,6 +171,7 @@ local function context()
         local upstream={}
         for _,dev in ipairs(wan_devices(cfg)) do upstream[dev]=true end
         c.ingress={lan_device}
+        c.ingress_zone={[lan_device]=zone}
         -- Additional netifd networks explicitly assigned to the forwarding
         -- source zone participate only if fw4 also dispatches them there.
         local zones=bus:call('uci','get',{config='firewall',type='zone'}) or {}
@@ -182,8 +183,26 @@ local function context()
                         local st=bus:call('network.interface.'..id,'status',{}) or {}
                         local name=st.l3_device or st.device
                         if st.up and device(name) and not seenDev[name] and not upstream[name] then
-                            c.ingress[#c.ingress+1]=name;seenDev[name]=true
+                            c.ingress[#c.ingress+1]=name;seenDev[name]=true;c.ingress_zone[name]=zone
                         end
+                    end
+                end
+            end
+        end
+        -- 将已在 firewall 中显式授权转发到 cpwan 的隧道区设备（如 tailscale_ui/easytier_ui）纳入受管入口，
+        -- 使路由器作为 Exit Node 经校园网多拨访问外网时也能正常打标与通过 forward 保护链。
+        local fwds=bus:call('uci','get',{config='firewall',type='forwarding'}) or {}
+        local extraZones={}
+        for _,fwd in pairs(fwds.values or {}) do
+            if fwd.dest=='cpwan' and fwd.enabled~='0' and type(fwd.src)=='string' and fwd.src~='' and fwd.src~=zone then
+                extraZones[fwd.src]=true
+            end
+        end
+        for _,z in pairs(zones.values or {}) do
+            if extraZones[z.name] then
+                for _,dev in ipairs(type(z.device)=='table' and z.device or (z.device and {z.device} or {})) do
+                    if device(dev) and U.ifindex(dev)>0 and not seenDev[dev] and not upstream[dev] then
+                        c.ingress[#c.ingress+1]=dev;seenDev[dev]=true;c.ingress_zone[dev]=z.name
                     end
                 end
             end
@@ -569,11 +588,12 @@ local function fw4(c,o,doc)
     local zone=c.zone
     assert(type(zone)=='string'and zone:match('^[%w_]+$'),'forwarding_zone_missing')
     -- Match the actual fw4 dispatch, accept-to-device, and masquerade paths.
-    local dispatch=true
+    local dispatch,allowed=true,edge('forward_'..zone,'accept_to_cpwan')
     for _,dev in ipairs(c.ingress or {c.lan}) do
-        dispatch=dispatch and edge('forward','forward_'..zone,dev)
+        local iz=(c.ingress_zone and c.ingress_zone[dev]) or zone
+        dispatch=dispatch and edge('forward','forward_'..iz,dev)
+        allowed=allowed and edge('forward_'..iz,'accept_to_cpwan')
     end
-    local allowed=edge('forward_'..zone,'accept_to_cpwan')
     local accepted=false;for _,expr in ipairs(rules.accept_to_cpwan or{})do if contains(expr,o.device)and contains(expr,'oifname')then for _,e in ipairs(expr)do if e.accept~=nil then accepted=true end end end end
     local snat=edge('srcnat','srcnat_cpwan',o.device)
     local function action(chain,key)
