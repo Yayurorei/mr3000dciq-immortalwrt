@@ -13,11 +13,12 @@ const KEY_PATH = '/tmp/tailscale-authkey.tmp';
 const ACTIONS = [ 'start', 'stop', 'restart', 'enable', 'disable' ];
 
 // 同时用作 rpcd 类型声明和持久化白名单。密钥、reset、开机状态均不在其中。
+// 默认关闭 Tailscale 内置 netfilter，避免其创建会清零高 8 位 fwmark 的 ip mangle 表与校园网多拨冲突。
 const NETWORK = {
 	accept_routes: false, accept_dns: true, advertise_routes: '',
 	advertise_exit_node: false, hostname: '', login_server: '',
 	exit_node: '', exit_node_allow_lan_access: false, snat_subnet_routes: true,
-	advertise_tags: '', shields_up: false, ssh: false, netfilter_mode: 'on'
+	advertise_tags: '', shields_up: false, ssh: false, netfilter_mode: 'off'
 };
 const DAEMON_CONFIG = {
 	port: 41641, fw_mode: 'nftables', state_file: '/etc/tailscale/tailscaled.state',

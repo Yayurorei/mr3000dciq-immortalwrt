@@ -82,9 +82,14 @@ function create(network, daemon, access, connect, saveDaemon, saveAccess) {
 			net('hostname', '主机名', { placeholder: '默认使用系统主机名' }),
 			net('login_server', 'Headscale 控制服务器地址', { type: 'url', placeholder: '留空使用 Tailscale 官方服务' }),
 			net('advertise_tags', '访问控制标签', { placeholder: '例如 tag:router,tag:home', note: '用英文逗号分隔，自动补上 tag: 前缀。' }),
-			net('netfilter_mode', '系统防火墙规则（Netfilter）', { choices: [
-				[ 'on', '自动创建并启用' ], [ 'nodivert', '仅创建，手动挂接' ], [ 'off', '不创建规则' ]
-			] }),
+			net('netfilter_mode', '系统防火墙规则（Netfilter）', {
+				choices: [
+					[ 'off', '不创建规则（推荐，由本页防火墙控制）' ],
+					[ 'nodivert', '仅创建，手动挂接' ],
+					[ 'on', '自动创建并启用（与多拨冲突）' ]
+				],
+				note: '本固件请保持「不创建规则」并使用上方防火墙访问控制；Tailscale 自动规则会创建覆写 fwmark 的 ip mangle 表，触发校园网多拨冲突保护断网。'
+			}),
 			net('reset', '连接时重置未指定的组网参数', toggle)
 		]),
 		C.label('h4', '守护进程'),

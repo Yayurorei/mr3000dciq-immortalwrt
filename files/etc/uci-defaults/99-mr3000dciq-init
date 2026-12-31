@@ -17,8 +17,10 @@ set turboacc.config.tcpcca='bbr'
 set firewall.@defaults[0].fullcone='1'
 set firewall.@defaults[0].flow_offloading='0'
 set firewall.@defaults[0].flow_offloading_hw='0'
+set tailscale.settings.netfilter_mode='off'
 commit firewall
 commit turboacc
+commit tailscale
 commit system
 EOF
 

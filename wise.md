@@ -13,6 +13,7 @@
 
 ## 3. 全硬件转发 + HQoS + 双模校园网零冲突原理
 - **32-bit `fwmark` 位域**：`0xff000000` 归 `campus-portal`，`0x00ff0000` 归 Tailscale/服务，`0x00000080` 归 HNAT 旁路位，`0x0000003f` 归 MTK 64-QDMA 硬件队列 QID。外部规则修改 `mark` 必须按位掩码读写，严禁覆盖高位。
+- **Tailscale 必须关闭内置 `netfilter-mode=off`**：Tailscale `1.106.x` 在 `netfilter-mode=on` + `fw_mode=nftables` 下会自动创建 `table ip/ip6 mangle` 并写入 `meta mark set ct mark & 0x00ff0000` / `ct mark set meta mark & 0x00ff0000`，会清零高 8 位并触发 `campus-portal` 的 `forwarding_mark_conflict` 断网保护。本固件默认 `netfilter_mode='off'`，由 `luci-app-tailscale` 维护的独立 OpenWrt `firewall4` `tailscale_ui` 区域安全接管子网转发与地址伪装（零 `fwmark` 冲突）。
 - **严禁混开 `firewall4` Flow Offloading 与 `mtk_hnat`**：共用 PPE 硬件会引发断流或 panic。
 - **QDMA 计数器与真实吞吐读取**：`/sys/kernel/debug/hnat/qdma_txq*` 为**读后清零**（仅由 `hqos-tier-ctl status-json` 消费）；守护进程实时流量统计必须改读累计只读的 `/sys/kernel/debug/hnat/all_entry` 并逐流求增量，收发分别取 `max(sw, hw)` 防止上行双计。
 - **HQoS 上行调优**：`qdma_sch2/3` 总整形上限必须**低于**实测出口真实瓶颈（如无线双拨 ~90M 上行时设 `100M × 85% = 85M`），否则排队会溢出到上游 AP 引起游戏缓冲膨胀；另需 `99-hqos-tier` hotplug 防止 `ifup` 后内核把 `q4` 重置回 `sch0`。
