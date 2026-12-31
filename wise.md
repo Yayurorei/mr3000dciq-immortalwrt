@@ -9,7 +9,8 @@
 
 ## 2. 无线驱动、射频与上游基座共识
 - **基座锁版**：锁定 `chasey-dev/immortalwrt-mt798x-rebase@907179cbd514dc1eb4e23b9f31908fe651c57e62`（ImmortalWrt 25.12 / Linux 6.12 LTS / 原生 APK / `mt_wifi 7.6.7.3` + `20261117` MT7981 固件 + SAEnguine 修复 + 下行 HQoS 排除 WAN 口修复），不盲追滚动 HEAD。
-- **2.4G 射频实测**：`Factory` EEPROM 硬件上限为 `23.5 dBm`（`TxPower=100, SKUenable=0` 已达上限）；宿舍 2.4G 信道 6 高干扰下默认 `EDCCAEnable=1`（`-66 dBm` 退避）会诱发高 TX 丢包，切 `CountryCode=AU` + `EDCCAEnable=0` 可将 2.4G 黑洞率降低 ~25%。
+- **2.4G 射频实测**：`Factory` EEPROM 硬件上限为 `23.5 dBm`（`TxPower=100, SKUenable=0` 已达上限）；宿舍 2.4G 信道 6 高干扰下默认 `EDCCAEnable=1`（`-66 dBm` 退避）会诱发高 TX 丢包，切 `CountryCode=AU` + `EDCCAEnable=0` 可将 2.4G 黑洞率降低 ~25%；但路由器紧贴校园网 AP（信号达 `-7 dBm`）会触发近场接收削波（CRC 错包 ~80%）导致拿不到 DHCP，应保持 1–2m 距离（`-35 ~ -50 dBm`）。
+- **皎月连 OpenWrt 25.12 适配**：官方 `natpierce` 二进制内部硬调 `iptables`（必须内置 `iptables-nft`），且 `table ip filter` 的 `ACCEPT` 不能绕过 `table inet fw4`，需通过 `init.d/natpierce` 维护独立 `fw4` `natpierce_zone`（`natpierce <-> lan` + `masq=1`）并以 `GID 6550` 运行对齐多拨 `skgid` 固定出口（EasyTier 对应 `GID 6551`）。
 
 ## 3. 全硬件转发 + HQoS + 双模校园网零冲突原理
 - **32-bit `fwmark` 位域**：`0xff000000` 归 `campus-portal`，`0x00ff0000` 归 Tailscale/服务，`0x00000080` 归 HNAT 旁路位，`0x0000003f` 归 MTK 64-QDMA 硬件队列 QID。外部规则修改 `mark` 必须按位掩码读写，严禁覆盖高位。
