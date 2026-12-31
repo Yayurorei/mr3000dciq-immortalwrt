@@ -2,6 +2,7 @@
 
 > 按时间降序精炼记录核心里程碑变更（已清理过时中间调试条目）。
 
+- **2026-12-31 18:24**：最终封版前终审根因收口与减负（A1–A8、B2–B4/B6/B7）：同步 `multi-mt7981` 全协议 conntrack 安全代际回收、HNAT 独占锁与纯只读状态、掩码变更安全重装、联合保存不提前退租、轻量状态轮询与热插拔唤醒；新增 `10-tailscale`/`20-easytier` 幂等 `cpwan` 同步钩子消除 Exit Node 配置顺序依赖；`init.d/natpierce`（`r4`）改为 procd 原生托管（删 7 轮 `/proc` 子进程风暴）、核验运行时 `fw4` 链且不吞重载错误；`easytier`（`r3`）新增 `/lib/upgrade/keep.d/easytier` 保留 `/etc/easytier/` 自定义 TOML 并校验 GID 6550/6551；`luci-app-easytier` 实现 `node` 失败短路、非总览页跳过明细及基于 `tunnel_bypass.main.interface` 的精准旁路覆盖检测；实机单读者受控实验证实 `mtk-hqos-tier` L1 硬件队列（PPE QID 1/32）工作正常，保持零过度补丁。
 - **2026-12-31 17:34**：全量清理双仓过时文档与中间排错测试记录，保持工作区信息熵可控。
 - **2026-12-31 17:05**：[init.d/natpierce](file:///E:/Code/mr3000dciq/packages/luci-app-natpierce/files/etc/init.d/natpierce)（`r3`）新增 OpenWrt 25.12 `firewall4` 专属 `natpierce_zone`（`natpierce <-> lan` + `masq=1`）并改用 `/proc/$p/exe` 精确停服；[99-mr3000dciq-init](file:///E:/Code/mr3000dciq/files/etc/uci-defaults/99-mr3000dciq-init) 补齐保留配置升级后自动恢复 `hqos-tier` 开机自启；实机生效通过。
 - **2026-12-31 15:56**：完成发布版云编译 **Run `#52917660603`**（`mr3000dciq-3`），产出 `sysupgrade.bin` / `factory.bin` + 全部 8 个独立 `.apk` 并通过 10/10 SHA256 校验，已刷机验收。

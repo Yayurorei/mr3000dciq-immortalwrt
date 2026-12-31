@@ -252,6 +252,8 @@ function M.reconnect(q,address_ready)
     if not unchanged() then return outcome('identity','identity_changed') end
     local function configure()
         if pinned(o) and not set(sta,'ApCliAutoConnect=0') then return 'lock' end
+        local reason=q.blackhole and 'portal_unreachable' or q.dhcp_stuck and 'dhcp_stuck' or (q.link and q.link.reason) or 'wait_link'
+        pcall(n.syslog,'warning','campus-portal: '..(o.id or sta)..' '..sta..' 关闭 STA 并重连，原因 '..reason)
         if not set(sta,'ApCliEnable=0') then return 'disable' end
         if wanted and current~=wanted and not set(sta,'Channel='..wanted) then return 'channel' end
         if wanted and not set(sta,'ApCliBssid='..o.bssid) then return 'bssid' end

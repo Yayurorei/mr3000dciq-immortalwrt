@@ -286,7 +286,7 @@ local function context()
     bus:close();assert(ok,result);return result
 end
 local function binding(o)
-    return{slot=o.slot,id=o.id,ip=o.ip,gateway=o.gateway,device=o.device,ssid=o.ssid,bssid=o.bssid,mac=o.mac,account=o.account,category=o.category,parent=o.parent,username=o.username,operator=o.operator}
+    return{slot=o.slot,id=o.id,ip=o.ip,mask=o.mask,gateway=o.gateway,device=o.device,ssid=o.ssid,bssid=o.bssid,mac=o.mac,account=o.account,category=o.category,parent=o.parent,username=o.username,operator=o.operator}
 end
 local function members(state,c)
     local list={}

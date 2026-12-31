@@ -40,7 +40,38 @@ local function udp_empty(id)
     f:close()
     return true
 end
+-- 跨身份回收前必须核验全协议 conntrack（含 TCP/UDP）无残留标记，无法核验时返回 nil 禁止回收。
+local function active_conntrack_marks(tool)
+    local marks={}
+    local f=io.open('/proc/net/nf_conntrack','r')
+    if f then
+        for line in f:lines() do
+            if line:match('^ipv4%s+') then
+                local mark=tonumber(line:match('%smark=(%d+)'))
+                if not mark then f:close();return nil end
+                local id=math.floor(mark/16777216)
+                if id>=1 and id<=255 then marks[id]=true end
+            end
+        end
+        f:close()
+        return marks
+    end
+    if not tool then return nil end
+    local ok,r=P.ok({tool,'-L','-f','ipv4'},'',5,nil,{out=2097152})
+    local empty=r and r.reason=='exited' and r.code==1 and (r.err or ''):match('%f[%d]0 flow entries')
+    if (not ok and not empty) or (r and r.truncated) then return nil end
+    for line in (r and r.out or ''):gmatch('[^\n]+') do
+        local mark=tonumber(line:match('%smark=(%d+)'))
+        if mark then
+            local id=math.floor(mark/16777216)
+            if id>=1 and id<=255 then marks[id]=true end
+        end
+    end
+    return marks
+end
 function M.drain(s,epoch,tool)
+    -- 硬件仍可能转发旧流时，不能把退出记录当作已经排空。
+    if s.need_hnat_flush then return end
     for key,x in pairs(s.exits or {}) do
         assert(x.epoch<=epoch and key==tostring(x.mark_id),'cleanup_epoch_mismatch')
         for _,m in pairs(s.members) do assert(m.mark_id~=x.mark_id,'cleanup_mark_active') end
@@ -63,6 +94,13 @@ local function check(q)
     if not q then return end
     assert(U.now()<q.deadline and U.equal(U.load(root..'writer-ticket.json'),q),'task_expired')
 end
+local function flush_pending(s,c)
+    if not s.need_hnat_flush then Hnat.restore_pending();return end
+    -- 摘口时已决定清表。失败则保留意图，下轮提交或重启后补刷。
+    local event=Hnat.flush({hnat_flush_on_failover='1'},nil,nil,true)
+    if c then c.hnat_event=event or c.hnat_event end
+    if event~='hnat_flush_failed' then s.need_hnat_flush=nil end
+end
 local function publish(old,c,s,q)
     local before=F.read()
     F.owned(before,old)
@@ -83,12 +121,7 @@ local function publish(old,c,s,q)
     phase('RulesApplied',s)
     F.owned(assert(F.read(),'forwarding_verify_failed'),s)
     phase('Verified',s)
-    if s.need_hnat_flush then
-        c.hnat_event=Hnat.flush(c.cfg.global,old.members,s.members,true) or c.hnat_event
-        s.need_hnat_flush=nil
-    else
-        Hnat.restore_pending()
-    end
+    flush_pending(s,c)
     persist(s)
     M.drain(s,s.epoch,conntrack())
     persist(s)
@@ -135,6 +168,27 @@ local function sameLink(o,t)
     if o.bssid~='' then return t.bssid==o.bssid and (not t.ssid or t.ssid=='' or t.ssid==o.ssid) end
     return t.ssid==o.ssid
 end
+-- 摘口后控制路由仍可能指向旧标记，直到路由文件释放才能换给其他身份。
+local function reservations(old,s)
+    local in_use,routes={},{}
+    for _,group in ipairs({old.members,s.members,old.exits or {},s.exits or {}}) do
+        for _,m in pairs(group) do in_use[m.mark_id]=true end
+    end
+    for slot=1,10 do
+        local route=U.load(root..'route-'..slot..'.json')
+        if route and route.mark_id then
+            routes[slot]=route
+            in_use[route.mark_id]=true
+        end
+    end
+    return in_use,routes
+end
+local function clear_stale(slot,route,o,members,deadline)
+    if not route or route.ip~=o.ip or route.device~=o.device or route.subnet==U.subnet(o.ip,o.mask or 32) then return end
+    for _,m in pairs(members) do if m.mark_id==route.mark_id then return end end
+    -- 只有摘口事务已验明生效，才允许删除同地址旧前缀的带标记路由。
+    R.clear(slot,deadline)
+end
 local function update(req)
     local q=req.ticket
     check(q)
@@ -144,12 +198,7 @@ local function update(req)
     local c=F.context()
     local seq=sequence(c.boot_id,old)
     -- 若上次摘口提交在 nft 生效后中断，接纳 pending 后补刷一次 HNAT 并清除持久化意图。
-    if old.need_hnat_flush then
-        c.hnat_event=Hnat.flush(c.cfg.global,nil,nil,true) or c.hnat_event
-        old.need_hnat_flush=nil
-    else
-        Hnat.restore_pending()
-    end
+    flush_pending(old,c)
     M.drain(old,old.epoch or 0,conntrack())
     persist(old)
     local wanted={}
@@ -170,6 +219,17 @@ local function update(req)
     local fw=assert(F.read('fw4'),'forwarding_fw4_read_failed')
     local failures={}
     local configured={}
+    local in_use,routes=reservations(old,s)
+    local recycle_allowed=not old.need_hnat_flush
+    local ct_marks
+    if seq.counter>=255 and recycle_allowed then
+        ct_marks=active_conntrack_marks(conntrack())
+        if ct_marks then
+            for mid in pairs(ct_marks) do in_use[mid]=true end
+        else
+            recycle_allowed=false
+        end
+    end
     for slot,outlet in ipairs(c.cfg.outlets) do
         local name='cp_'..outlet.id
         local o=c.outlets[name]
@@ -177,12 +237,17 @@ local function update(req)
             configured[slot]=true
             local id,err
             if wanted[name] then
-                id,err=Policy.allocate(seq,o)
+                id,err=Policy.allocate(seq,o,recycle_allowed and in_use or nil)
                 if id and s.exits[tostring(id)] then id=nil;err='conntrack_cleanup_failed' end
                 if err then failures[name]=err end
             end
             check(q)
-            if id then U.write(seqpath,seq) end
+            if id then
+                in_use[id]=true
+                U.write(seqpath,seq)
+            elseif not old.members[name] then
+                clear_stale(slot,routes[slot],o,old.members,q and q.deadline)
+            end
             o.mark_id=id
             R.install(slot,o,q and q.deadline)
             s.controls[#s.controls+1]={slot=slot,id=o.id,device=o.device,ip=o.ip,ifindex=o.ifindex}
@@ -208,7 +273,13 @@ local function update(req)
         phase('Committed',old)
     end
     check(q)
-    return {members=old.members,controls=old.controls,used=s.used,failures=failures,
+    -- nft 必须覆盖历史最高序号，状态页只统计当前不能再分配的标记。
+    local busy=reservations(old,old)
+    if ct_marks then for mid in pairs(ct_marks) do busy[mid]=true end end
+    local used=0
+    for _ in pairs(busy) do used=used+1 end
+    if old.need_hnat_flush or (seq.counter>=255 and not ct_marks) then used=seq.counter end
+    return {members=old.members,controls=old.controls,used=used,failures=failures,
         pin_slots=old.runtime.active_pin_slots,cleanup_error=old.cleanup_error,hnat_event=c.hnat_event}
 end
 function M.run(req) return F.locked(function() return update(req) end,45) end
@@ -237,15 +308,10 @@ function M.cleanup()
         U.write(F.path,old)
         if doc then assert(F.nft({'delete','table','inet','campus_portal'}),'forwarding_cleanup_failed') end
         assert(not F.read(),'forwarding_cleanup_failed')
-        if s.need_hnat_flush then
-            Hnat.flush({hnat_flush_on_failover=setting},old.members,s.members,true)
-            s.need_hnat_flush=nil
-        else
-            Hnat.restore_pending()
-        end
+        flush_pending(s)
         persist(s)
         M.drain(s,s.epoch,conntrack())
-        if s.cleanup_error then persist(s) else os.remove(F.path) end
+        if s.cleanup_error or s.need_hnat_flush then persist(s) else os.remove(F.path) end
         return true
     end)
 end

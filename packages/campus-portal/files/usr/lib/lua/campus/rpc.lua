@@ -9,12 +9,19 @@ local HQoS=require('campus.hqos')
 local M={}
 local Status=require('campus.status')
 function M.status(bus)
-    local cfg=C.load(bus)
     local s=U.load('/var/run/campus-portal/status.json')
-    if not s or s.version~=Status.version or s.mode~=cfg.global.mode then s=Status.snapshot(cfg,{}) end
+    -- 两秒轮询只读 main，快照缺失或与当前配置不兼容时才解析全部出口。
+    local raw=bus:call('uci','get',{config='campus_portal',section='main'})
+    local values=raw and raw.values
+    local main=values and (values.main or values)
+    if not s or s.version~=Status.version or not main or s.mode~=(main.mode or C.defaults.mode) then
+        local cfg=C.load(bus)
+        s=Status.snapshot(cfg,{})
+        main=cfg.global
+    end
     -- 硬件开关由固件外部管理，轮询时独立读取，不重复执行完整能力检查。
     s.hnat=require('campus.hnat').status()
-    s.enabled=cfg.global.enabled=='1'
+    s.enabled=main.enabled=='1'
     s.now_ts=os.time()
     if s.running and (not s.updated_at or U.now()<s.updated_at or U.now()-s.updated_at>15) then
         s.running=false;s.stale=true

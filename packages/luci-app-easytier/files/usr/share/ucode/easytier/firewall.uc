@@ -1,4 +1,5 @@
 import { access } from 'fs';
+import { cursor } from 'uci';
 import { invalid_option } from 'easytier.validate';
 
 const ZONE = 'easytier_ui';
@@ -121,6 +122,38 @@ function reload() {
 	catch (e) {
 		return false;
 	}
+}
+
+// 只同步校园网出口，不覆盖同名用户规则，也不提交其他待应用的防火墙修改。
+export function sync_cpwan() {
+	let uci = cursor();
+	let state = read_firewall(uci);
+	let pending = uci.changes('firewall');
+	if (!state.available || !pending)
+		return { ok: false, error: 'firewall' };
+	if (length(pending.firewall ?? []) || state.duplicate)
+		return { ok: true, skipped: true };
+	for (let name, section in state.sections)
+		if (!owned(name, section))
+			return { ok: true, skipped: true };
+
+	let id = 'et_to_cpwan';
+	let wanted = {};
+	if (state.cpwan && !state.sections[id]) {
+		let cfg = uci.get_all('easytier', 'main');
+		if (cfg?.ac_et_to_wan !== '1' || !access_status(state, cfg.dev_name || 'easytier0').zone_active)
+			return { ok: true, changed: false };
+		wanted[id] = forwarding(ZONE, 'cpwan');
+	}
+	else if (state.cpwan || !state.sections[id])
+		return { ok: true, changed: false };
+
+	// 出口消失时即使服务配置已删除，也要清理遗留的托管转发。
+	if (!replace_sections(uci, [id], state.sections, wanted))
+		return { ok: false, error: 'firewall' };
+	if (!reload())
+		return { ok: false, error: 'firewall_reload' };
+	return { ok: true, changed: true };
 }
 
 // 先应用防火墙，再提交组网配置。重载或提交失败时只回退本次变动的段。

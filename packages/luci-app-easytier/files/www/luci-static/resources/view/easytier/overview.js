@@ -33,7 +33,7 @@ function ensureStylesheet() {
 return view.extend({
 	load: function() {
 		ensureStylesheet();
-		return api.status();
+		return api.status(true);
 	},
 
 	render: function(data) {
@@ -126,7 +126,7 @@ return view.extend({
 		// 首次渲染实时数据（不覆写草稿）
 		this.applyLiveData(data);
 
-		// 每 5 秒静默刷新运行态、节点表、路由表与网卡速率
+		// 每 5 秒刷新运行状态，仅总览页需要节点表和路由表。
 		this.pollStatusFn = function() {
 			if (!self.root || !self.root.isConnected) {
 				poll.remove(self.pollStatusFn);
@@ -188,6 +188,7 @@ return view.extend({
 
 	switchTab: function(id) {
 		var self = this;
+		if (id === this.activeTab) return;
 		this.activeTab = id;
 		Object.keys(this.tabButtons).forEach(function(k) {
 			var on = k === id;
@@ -197,6 +198,8 @@ return view.extend({
 			else self.tabPanes[k].setAttribute('hidden', '');
 		});
 		this.setLogsActive(id === 'diagnostics');
+		if (id === 'overview' && !this.busy)
+			this.refreshLive();
 	},
 
 	markDirty: function() {
@@ -219,7 +222,7 @@ return view.extend({
 	},
 
 	// 仅更新实时展示与辅助缓存，绝不覆写用户正在编辑的草稿表单。
-	applyLiveData: function(data) {
+	applyLiveData: function(data, detail) {
 		var d = data || {};
 		this.lastData = d;
 
@@ -233,13 +236,12 @@ return view.extend({
 		var routes = Array.isArray(d.routes) ? d.routes.filter(Boolean) : [];
 
 		var devName = iface.name || cfg.dev_name || 'easytier0';
+		var bypassWarning = Settings.bypassWarning(d, devName);
 		var linkText = !iface.present ? '未检测到接口' : iface.up ? '已连接' : '未启用';
 		var linkTone = !iface.present ? 'muted' : iface.up ? 'ok' : 'warn';
 		var address = iface.ipv4 || node.ipv4_addr || node.ipv4 || local.ipv4 || '—';
 		var hostName = node.hostname || local.hostname || cfg.hostname || '—';
 		var version = d.version || node.version || '未知版本';
-		var directCount = peers.filter(UI.direct).length;
-		var relayedCount = peers.filter(UI.relayed).length;
 
 		// 顶栏状态胶囊
 		if (!d.installed) {
@@ -262,9 +264,9 @@ return view.extend({
 				UI.text('未检测到 /usr/bin/easytier-core 或 easytier-cli，请确认固件已正确安装 EasyTier 核心组件。')
 			]));
 		}
-		if (d.running && !d.hnat_bypass) {
+		if (d.running && bypassWarning) {
 			banners.push(E('div', { 'class': 'et-banner is-warn' }, [
-				UI.text('未检测到 HNAT 旁路表（inet tunnel_hnat_bypass），隧道流量可能受到硬件卸载影响。')
+				UI.text(bypassWarning)
 			]));
 		}
 		this.bannersNode.replaceChildren.apply(this.bannersNode, banners);
@@ -276,12 +278,19 @@ return view.extend({
 		this.kpiIdentity.value.textContent = address;
 		this.kpiIdentity.sub.textContent = '主机名：' + hostName;
 
-		this.kpiPeers.value.textContent = peers.length + ' 个';
-		this.kpiPeers.sub.textContent = '直连 ' + directCount + ' · 中继 ' + relayedCount;
-
-		this.kpiHnat.value.textContent = d.hnat_bypass ? '已旁路' : '未检测到';
+		this.kpiHnat.value.textContent = d.hnat_bypass ? '已旁路' : d.hnat_bypass_table ? '网卡未覆盖' : '旁路表未启用';
 		this.kpiHnat.sub.textContent = (ac.zone_active && ac.et_to_lan) ? '局域网子网已放行' : '局域网子网未放行';
 
+		// 轻量轮询没有节点和路由数据，保留上次总览，避免切回时短暂显示零个节点。
+		if (detail !== false)
+			this.updatePeerTables(peers, routes);
+
+		this.updateDiagnostics(d, devName, linkText, linkTone, bypassWarning);
+	},
+
+	updatePeerTables: function(peers, routes) {
+		this.kpiPeers.value.textContent = peers.length + ' 个';
+		this.kpiPeers.sub.textContent = '直连 ' + peers.filter(UI.direct).length + ' · 中继 ' + peers.filter(UI.relayed).length;
 		this.freshnessNode.textContent = '更新于 ' + new Date().toLocaleTimeString();
 
 		// 在线对等节点表
@@ -322,7 +331,11 @@ return view.extend({
 			}),
 			'暂无虚拟路由或代理子网'
 		));
+	},
 
+	updateDiagnostics: function(d, devName, linkText, linkTone, bypassWarning) {
+		var iface = d.iface || {};
+		var ac = d.access_control || {};
 		// 虚拟网卡实时状态表
 		var traffic = this.trafficMeter(iface);
 		this.ifaceHost.replaceChildren(UI.table(
@@ -340,7 +353,8 @@ return view.extend({
 
 		// HNAT 旁路与防火墙检查清单
 		var checkRows = [
-			[ 'HNAT 旁路表（inet tunnel_hnat_bypass）', UI.tag(d.hnat_bypass ? '已检测到' : '未检测到', d.hnat_bypass ? 'ok' : 'warn') ],
+			[ 'HNAT 旁路表（inet tunnel_hnat_bypass）', UI.tag(d.hnat_bypass_table ? '已启用' : '未启用', d.hnat_bypass_table ? 'ok' : 'warn') ],
+			[ 'tunnel_bypass 设备规则（' + devName + '）', UI.tag(d.hnat_bypass_covered ? '已匹配' : '未覆盖该网卡', d.hnat_bypass_covered ? 'ok' : 'warn') ],
 			[ 'EasyTier 防火墙区域（easytier_ui）', UI.tag(ac.zone_active ? '已生效' : '未生效', ac.zone_active ? 'ok' : 'warn') ]
 		];
 		ACCESS_KEYS.forEach(function(fullKey) {
@@ -355,6 +369,7 @@ return view.extend({
 		// 仅更新快捷探测网段缓存与防火墙状态提醒，绝不触碰用户输入
 		if (this.settings) {
 			this.settings.updateSubnets(d.local_subnets);
+			this.settings.updateBypassWarning(bypassWarning);
 			this.settings.updateAccessStatus(ac);
 		}
 	},
@@ -362,8 +377,9 @@ return view.extend({
 	refreshLive: function() {
 		var self = this;
 		var req = ++this.statusSeq;
-		return api.status().then(function(next) {
-			if (req === self.statusSeq) self.applyLiveData(next);
+		var detail = this.activeTab === 'overview';
+		return api.status(detail).then(function(next) {
+			if (req === self.statusSeq) self.applyLiveData(next, detail);
 		}, function() {
 			if (req === self.statusSeq) {
 				self.freshnessNode.textContent = '状态刷新失败，当前显示上次采样数据';
@@ -493,16 +509,19 @@ return view.extend({
 		if (this.busy) return Promise.resolve();
 		this.statusSeq++;
 		this.setBusy(true);
-		return api.status().then(function(next) {
+		var detail = this.activeTab === 'overview';
+		return api.status(detail).then(function(next) {
 			self.enableToggle._setChecked(isOn(next.config && next.config.enabled));
 			self.settings.reset(next.config);
 			self.clearDirty();
-			self.applyLiveData(next);
+			self.applyLiveData(next, detail);
 			notify('已重置为当前已保存的配置。', 'info');
 		}, function(err) {
 			notify(err ? err.message : '重置配置失败，无法读取当前状态。', 'danger');
 		}).finally(function() {
 			self.setBusy(false);
+			if (!detail && self.activeTab === 'overview')
+				return self.refreshLive();
 		});
 	}
 });

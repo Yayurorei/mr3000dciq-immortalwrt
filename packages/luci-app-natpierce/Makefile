@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-natpierce
 PKG_VERSION:=26.8.22
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-3.0-only AND Proprietary
 # 上游标签归档内还有一层同名目录。只打包 LuCI 和服务，跳过联网 postinst。
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz

@@ -52,12 +52,16 @@ function forwards(sections, name, src, dest) {
 	return owns(rule, name) && enabled(rule) && rule.src === src && rule.dest === dest;
 }
 
+function activeZone(zone) {
+	return owns(zone, ZONE) && enabled(zone) && zone.name === ZONE && usesDevice(zone);
+}
+
 // 部分出口缺少转发时不能显示为全部放行，另列已经放行的出口供排查。
 export function firewallStatus(uci) {
 	let sections = uci.get_all('firewall');
 	let info = inspect(sections || {});
 	let zone = sections?.tailscale_ui;
-	let active = owns(zone, ZONE) && enabled(zone) && zone.name === ZONE && usesDevice(zone);
+	let active = activeZone(zone);
 	let allowed = [];
 	for (let dest in info.wan)
 		if (active && forwards(sections, 'ts_to_' + dest, ZONE, dest))
@@ -111,6 +115,41 @@ function identical(section, options) {
 
 function failed(reason) {
 	return { ok: false, error: reason };
+}
+
+// 校园网出口变化时只增删专属转发，不能借机提交用户待应用的防火墙修改。
+export function syncCpwan() {
+	let uci = cursor();
+	let sections = uci.get_all('firewall');
+	let pending = uci.changes('firewall');
+	if (!sections || !pending)
+		return failed('firewall_failed');
+	let info = inspect(sections);
+	if (length(pending.firewall ?? []) || info.conflict)
+		return { ok: true, skipped: true };
+
+	let id = 'ts_to_cpwan';
+	let cpwan = index(info.wan, 'cpwan') >= 0;
+	// 新出口尚未放行时，汇总状态会为假，授权须单独核对原有 WAN 规则。
+	let authorized = activeZone(sections[ZONE]) && forwards(sections, 'ts_to_wan', ZONE, 'wan');
+	if (cpwan && authorized && !sections[id]) {
+		if (!uci.set('firewall', id, 'forwarding') ||
+		    !uci.set('firewall', id, 'tailscale_ui_owner', OWNER) ||
+		    !uci.set('firewall', id, 'src', ZONE) || !uci.set('firewall', id, 'dest', 'cpwan'))
+			return failed('firewall_failed');
+	}
+	else if (!cpwan && owns(sections[id], id)) {
+		if (!uci.delete('firewall', id))
+			return failed('firewall_failed');
+	}
+	else
+		return { ok: true, changed: false };
+
+	if (!uci.commit('firewall'))
+		return failed('firewall_failed');
+	if (system([ '/etc/init.d/firewall', 'reload' ], 10000) !== 0)
+		return failed('firewall_reload');
+	return { ok: true, changed: true };
 }
 
 // 先完整检查所有权和目标区域，全部写入同一游标后再一次提交，避免误提交待应用的修改。

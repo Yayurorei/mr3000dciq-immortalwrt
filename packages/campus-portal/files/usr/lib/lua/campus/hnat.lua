@@ -1,6 +1,6 @@
 -- HNAT 属于固件。只在已启用且确有成员退出时短暂切换一次，不改硬件队列。
 local U=require('campus.util')
-local M={}
+local M={lock_path='/var/run/campus-portal/hnat.lock'}
 local root='/sys/kernel/debug/hnat/'
 M.all_entry_path=root..'all_entry'
 local hook=root..'hook_toggle'
@@ -106,7 +106,7 @@ end
 local function set_pending_restore(flag)
     if flag then
         pcall(U.mkdir,'/var/run/campus-portal')
-        pcall(U.write,pending_restore,'1')
+        U.write(pending_restore,'1')
     else
         pcall(U.write,pending_restore,'0')
         pcall(os.remove,pending_restore)
@@ -130,8 +130,22 @@ local function try_restore()
     end
     return false
 end
--- 若上次写回 1 连续失败导致 hook 留在 0，在后续状态查询/巡检/刷新周期自动尝试恢复。
-function M.restore_pending()
+-- 清表和崩溃恢复共用一把锁。拿锁失败时不碰硬件，异常也要释放句柄。
+local function locked(mode,fn)
+    local opened,fd=pcall(require('nixio').open,M.lock_path,'a','600')
+    if not opened or not fd then return false end
+    local ok,held=pcall(fd.lock,fd,mode)
+    local result
+    if ok and held then
+        ok,result=pcall(fn)
+        pcall(fd.lock,fd,'ulock')
+    else
+        ok=false
+    end
+    pcall(fd.close,fd)
+    return ok,result
+end
+local function restore()
     if not is_pending_restore() then return nil end
     if enabled(hook) then
         set_pending_restore(false)
@@ -144,8 +158,14 @@ function M.restore_pending()
     end)
     return ok
 end
+function M.restore_pending()
+    -- 巡检不能抢在排空窗口内恢复 hook，拿到锁后还要重读残留标记。
+    if not is_pending_restore() then return nil end
+    local ok,result=locked('tlock',restore)
+    if ok then return result end
+    return nil
+end
 function M.status()
-    M.restore_pending()
     return {enabled=enabled(hook),debugfs=hook,hqos_enabled=hqos_enabled()}
 end
 function M.should_flush(global,previous,current)
@@ -178,7 +198,7 @@ function M.flush(global,previous,current,force)
         M.restore_pending()
         return
     end
-    local ok,event=pcall(reset)
+    local ok,event=locked('lock',reset)
     if not ok then event='hnat_flush_failed' end
     -- 停用时守护进程可能已经退出，系统日志仍保留记录。
     if event then

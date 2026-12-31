@@ -21,7 +21,10 @@ define Build/Compile
 endef
 
 define Package/luci-app-tailscale/install
-	$(CP) ./files/* $(1)/
+	$(INSTALL_DIR) $(1)/usr/libexec/campus-portal-sync.d
+	$(CP) ./files/usr/share $(1)/usr/
+	$(CP) ./files/www $(1)/
+	$(INSTALL_BIN) ./files/usr/libexec/campus-portal-sync.d/10-tailscale $(1)/usr/libexec/campus-portal-sync.d/
 endef
 
 # 仅在实机安装时刷新菜单及 RPC 注册。

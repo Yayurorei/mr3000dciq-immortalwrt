@@ -153,7 +153,14 @@ start_service() {
 	fi
 
 	# 固定进程组 GID 6551，与校园网多拨 pin_et (skgid=6551) 对齐，同时保持 root UID 读写 TUN。
-	group_exists easytier || group_add easytier 6551
+	if group_exists easytier; then
+		local gid="$(awk -F: '$1 == "easytier" { print $3; exit }' /etc/group)"
+		if [ "$gid" != 6551 ]; then
+			logger -t easytier -p daemon.warn "组 easytier 实际 GID 为 $gid，预期为 6551，校园网出口绑定可能失效。保留现有组。"
+		fi
+	else
+		group_add easytier 6551 || return 1
+	fi
 
 	procd_open_instance
 	if [ -n "$file" ]; then

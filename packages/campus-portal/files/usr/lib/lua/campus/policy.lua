@@ -85,20 +85,39 @@ function M.pins(pins,all,live,previous)
     return ordered,selected
 end
 
--- 无线切换目标热点后，即使 DHCP 地址相同也不能复用旧连接的出口身份。
+-- 无线切换目标热点或 DHCP 掩码变化后，即使 IP 相同也不能沿用旧出口身份。
 function M.binding(o)
-    return {slot=o.slot,ip=o.ip,gateway=o.gateway,device=o.device,mac=o.mac,
+    return {slot=o.slot,ip=o.ip,mask=o.mask,gateway=o.gateway,device=o.device,mac=o.mac,
         ssid=o.ssid,bssid=o.bssid,account=o.account,operator=o.operator,username=o.username,category=o.category}
 end
-function M.allocate(seq,o)
+function M.allocate(seq,o,in_use)
     local identity=M.binding(o)
+    local turn=(seq.turn or seq.counter)+1
     for _,old in pairs(seq.bindings) do
-        if U.equal(M.binding(old.identity),identity) then return old.mark_id end
+        if U.equal(M.binding(old.identity),identity) then
+            seq.turn=turn;old.used_seq=turn
+            return old.mark_id
+        end
     end
-    if seq.counter>=255 then return nil,'generation_exhausted' end
-    seq.counter=seq.counter+1
-    seq.bindings['m'..seq.counter]={identity=identity,mark_id=seq.counter}
-    return seq.counter
+    local id
+    if seq.counter<255 then
+        seq.counter=seq.counter+1
+        id=seq.counter
+    elseif type(in_use)=='table' then
+        in_use=in_use.in_use or in_use.blocked or in_use
+        -- 必须由写入器确认已退休。旧记录没有使用序号，按原分配顺序冷却。
+        local oldest=math.huge
+        for i=1,255 do
+            local old=seq.bindings['m'..i]
+            if old and not in_use[i] and (old.used_seq or i)<oldest then
+                id,oldest=i,old.used_seq or i
+            end
+        end
+    end
+    if not id then return nil,'generation_exhausted' end
+    seq.turn=turn
+    seq.bindings['m'..id]={identity=identity,mark_id=id,used_seq=turn}
+    return id
 end
 function M.build(c,list,previous)
     local all,key={},{}

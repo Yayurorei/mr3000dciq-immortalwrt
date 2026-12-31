@@ -1,0 +1,11 @@
+#!/usr/bin/ucode
+import { sync_cpwan } from 'easytier.firewall';
+
+try {
+	let result = sync_cpwan();
+	if (!result.ok)
+		warn('EasyTier 同步 cpwan 失败：' + result.error + '\n');
+}
+catch (e) {
+	warn('EasyTier 同步 cpwan 异常\n');
+}

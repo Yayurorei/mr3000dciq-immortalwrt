@@ -1,0 +1,9 @@
+#!/bin/sh
+# 晚启动的隧道口出现后，唤醒守护进程复核受管入口。
+case "$ACTION:$INTERFACE" in
+    add:tailscale*|add:easytier*)
+        if [ -d /var/run/campus-portal ]; then
+            printf '%s\n' reload > /var/run/campus-portal/firewall
+        fi
+        ;;
+esac

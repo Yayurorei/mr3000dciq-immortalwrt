@@ -20,7 +20,10 @@ define Build/Compile
 endef
 
 define Package/luci-app-easytier/install
-	$(CP) ./files/* $(1)/
+	$(INSTALL_DIR) $(1)/usr/libexec/campus-portal-sync.d
+	$(CP) ./files/usr/share $(1)/usr/
+	$(CP) ./files/www $(1)/
+	$(INSTALL_BIN) ./files/usr/libexec/campus-portal-sync.d/20-easytier $(1)/usr/libexec/campus-portal-sync.d/
 endef
 
 define Package/luci-app-easytier/postinst

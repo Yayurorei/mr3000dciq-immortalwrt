@@ -6,7 +6,7 @@ function declare(method, params) {
 	return rpc.declare({ object: 'luci.easytier', method: method, params: params, reject: true });
 }
 
-var status = declare('status', []);
+var status = declare('status', [ 'detail' ]);
 var save = declare('save', [ 'config' ]);
 var action = declare('action', [ 'action' ]);
 var logs = declare('logs', []);
@@ -65,8 +65,8 @@ function check(result, saving) {
 return baseclass.extend({
 	labels: labels,
 
-	status: function() {
-		return status().then(function(data) {
+	status: function(detail) {
+		return status(detail !== false).then(function(data) {
 			if (!data || !data.config || typeof data.config !== 'object' || Array.isArray(data.config))
 				throw new Error('无法读取 EasyTier 配置，请检查管理服务。');
 			return data;

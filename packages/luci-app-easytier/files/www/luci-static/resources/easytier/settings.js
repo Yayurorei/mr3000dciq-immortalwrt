@@ -136,6 +136,16 @@ function listOf(v) {
 }
 
 return baseclass.extend({
+	// 只说明已保存网卡的匹配结果，避免把轮询结果套到尚未保存的名称上。
+	bypassWarning: function(data, dev) {
+		var warnings = [];
+		if (!data.hnat_bypass_table)
+			warnings.push('HNAT 旁路表未启用，请检查 tunnel-hnat-bypass 服务。');
+		if (!data.hnat_bypass_covered)
+			warnings.push('已保存的网卡 ' + dev + ' 不匹配 tunnel_bypass 的设备规则，HNAT 旁路未覆盖该网卡。请将网卡名加入旁路规则。');
+		return warnings.join(' ');
+	},
+
 	create: function(initialData, opts) {
 		var options = opts || {};
 		var readonly = !!options.readonly;
@@ -431,6 +441,7 @@ return baseclass.extend({
 			UI.text('外部模式下请确保下方「虚拟网卡名」和「本地 RPC 端口」与外部配置文件一致，否则防火墙放行和节点监控将无法正常工作。')
 		]);
 
+		var bypassNote = E('div', { 'class': 'et-banner is-warn', role: 'status', hidden: '' });
 		var devNameInput = UI.textInput(cfg.dev_name || 'easytier0', {
 			'class': 'et-mono',
 			placeholder: 'easytier0',
@@ -498,7 +509,8 @@ return baseclass.extend({
 		var advCard = UI.card('接口、路由与高级选项', [
 			E('div', { 'class': 'et-form' }, [
 				advExtNote,
-				bindInput('dev_name', devNameInput, '用于创建和绑定 easytier_ui 防火墙区域及接口监控，须与实际虚拟网卡名一致。'),
+				bindInput('dev_name', devNameInput, '须与实际虚拟网卡名一致。默认 HNAT 旁路规则能匹配 easytier0，无法匹配 mesh0。保存后会检查匹配结果。'),
+				bypassNote,
 				bindInput('rpc_portal', rpcPortalInput, '仅绑定本机 127.0.0.1（默认 15888），供 LuCI 查询节点与路由信息。')
 			]),
 			routeFold,
@@ -800,6 +812,10 @@ return baseclass.extend({
 			},
 			getEnabled: function() { return state.enabled; },
 			setDisabled: setDisabled,
+			updateBypassWarning: function(message) {
+				bypassNote.textContent = message;
+				bypassNote.hidden = !message;
+			},
 			updateSubnets: function(subnets) {
 				state.localSubnets = Array.isArray(subnets)
 					? subnets.filter(function(s) { return typeof s === 'string' && s.trim(); })

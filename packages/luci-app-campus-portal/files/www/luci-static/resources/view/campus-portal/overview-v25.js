@@ -1745,12 +1745,12 @@ return view.extend({
 			var prep = this.hqos.validate(function() { self.switchTab('hqos'); });
 			if (!prep.ok) return Promise.resolve();
 			this.mergeOutletCapacities(prep.capacities);
-			return this.stageMainConfig(true).then(function() {
-				return self.hqos.apply({ payload: prep.payload, skipCapacities: true }).catch(function(err) {
-					self.dirty = true;
-					self.updateDirtyBadge();
-					throw err;
-				});
+			// plan 只校验。流控成功后再暂存一次并准备退租，失败时保留无线租约和草稿。
+			return this.configRequest(api.plan).then(function() {
+				return self.hqos.apply({ payload: prep.payload, skipCapacities: true });
+			}).then(function(ok) {
+				if (!ok) throw new Error('流控未应用，主配置仍保留在草稿中。');
+				return self.stageMainConfig(true);
 			}).then(function() {
 				return ui.changes.apply(mode == '0');
 			}).catch(function(err) {

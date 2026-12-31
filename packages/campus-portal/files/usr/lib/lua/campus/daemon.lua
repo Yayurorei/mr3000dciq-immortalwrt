@@ -318,7 +318,7 @@ local function globalResult(ctx,task,now)
     if item.request.refresh then ctx.collectUntil=now+1.2 end
     if r.used>=230 and (not ctx.used or ctx.used<230) then ctx.event('service','generation_budget_low','system','warn') end
     ctx.pin_slots=r.pin_slots;ctx.used=r.used
-    if r.cleanup_error then
+    if r.cleanup_error or r.hnat_event=='hnat_flush_failed' then
         ctx.cleanupAfter=now+10
     else ctx.cleanupAfter=nil end
     local allowed={}
@@ -331,9 +331,14 @@ local function globalResult(ctx,task,now)
         e.control=e.link.valid and ctrl and ctrl.ip==e.link.ip and ctrl.ifindex==e.link.ifindex
         local failure=r.failures[e.name]
         if failure then
-            e.state.maintenance=failure;ctx.event(e.outlet.id,failure,'system','error')
+            -- 本轮末尾才释放的路由，下轮才能分配。沿用清理定时器，避免反复报同一个错。
+            if failure=='generation_exhausted' then ctx.cleanupAfter=now+10 end
+            if e.state.maintenance~=failure then ctx.event(e.outlet.id,failure,'system','error') end
+            e.state.maintenance=failure
         end
-        if m and e.state.maintenance=='conntrack_cleanup_failed' then e.state.maintenance='' end
+        if m and (e.state.maintenance=='conntrack_cleanup_failed' or e.state.maintenance=='generation_exhausted') then
+            e.state.maintenance=''
+        end
     end
     -- 双拨首次入池即安排只读核验，避免重启接管必须等满首个巡检周期。
     if not ctx.audit and U.wireless(ctx.g) and next(r.members) then ctx.nextAudit=now end

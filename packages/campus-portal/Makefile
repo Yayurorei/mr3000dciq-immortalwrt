@@ -27,6 +27,8 @@ define Package/campus-portal/install
 	$(CP) ./files/* $(1)/
 	chmod 0755 $(1)/etc/init.d/campus-portal $(1)/usr/libexec/campus-portal-* $(1)/usr/libexec/rpcd/campus-portal
 	chmod 0755 $(1)/etc/hotplug.d/iface/90-campus-portal
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
+	$(INSTALL_BIN) ./files/etc/hotplug.d/net/95-campus-portal-tunnel $(1)/etc/hotplug.d/net/
 	chmod 0600 $(1)/etc/config/campus_portal
 endef
 define Package/campus-portal/postinst

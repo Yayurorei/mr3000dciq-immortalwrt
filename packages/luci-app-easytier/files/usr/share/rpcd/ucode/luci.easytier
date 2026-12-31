@@ -380,7 +380,25 @@ function logs() {
 	return { ok: true, lines };
 }
 
-function status() {
+// 优先遵循 tunnel-hnat-bypass 实际读取的 interface 配置，缺失或停用时不推断已覆盖。
+function bypass_covered(uci, dev) {
+	if (uci.get('tunnel_bypass', 'main', 'enabled') == '0')
+		return false;
+	let rules = uci.get('tunnel_bypass', 'main', 'interface') ?? uci.get('tunnel_bypass', 'main', 'dev');
+	if (type(rules) == 'string')
+		rules = split(rules, /[[:space:]]+/);
+	if (type(rules) != 'array')
+		return false;
+	for (let rule in rules) {
+		if (!match(rule, /^[a-zA-Z0-9_.:-]+\*?$/))
+			continue;
+		if (rule === dev || (substr(rule, -1) == '*' && index(dev, substr(rule, 0, length(rule) - 1)) == 0))
+			return true;
+	}
+	return false;
+}
+
+function status(request) {
 	let uci = cursor();
 	let config = public_config(uci.get_all('easytier', 'main') ?? {});
 	let installed = !!(access(CORE) && access(CLI));
@@ -393,22 +411,26 @@ function status() {
 	let dev = config.dev_name || 'easytier0';
 	let portal = config.rpc_portal;
 	let ready = installed && running && local_portal(portal);
+	// 节点查询失败时立即停止调用 CLI，避免在同一轮再等两次超时。
+	let node = ready ? query(portal, 'node', null) : null;
+	let detail = node !== null && request?.args?.detail !== false;
+	let table = capture(['/usr/sbin/nft', 'list', 'table', 'inet', 'tunnel_hnat_bypass'], 1500) != null;
+	let covered = bypass_covered(uci, dev);
 	return {
 		installed, running, config,
 		local_subnets: subnets, iface: iface_status(dev),
 		access_control: access_status(fw, dev),
-		// 仅读取旁路表是否存在，不推断某个网卡的实际命中情况。
-		hnat_bypass: capture(['/usr/sbin/nft', 'list', 'table', 'inet', 'tunnel_hnat_bypass'], 1500) != null,
+		hnat_bypass_table: table, hnat_bypass_covered: covered, hnat_bypass: table && covered,
 		version: get_version(installed),
 		rpc_portal: portal,
-		node: ready ? query(portal, 'node', null) : null,
-		peers: ready ? query(portal, 'peer', []) : [],
-		routes: ready ? query(portal, 'route', []) : []
+		node,
+		peers: detail ? query(portal, 'peer', []) : [],
+		routes: detail ? query(portal, 'route', []) : []
 	};
 }
 
 const methods = {
-	status: { call: status },
+	status: { args: { detail: true }, call: status },
 	logs: { call: logs },
 	check_toml: { args: { config_file: '' }, call: check_toml },
 	save: { args: { config: '' }, call: save },

@@ -1,0 +1,11 @@
+#!/usr/bin/ucode
+import { syncCpwan } from 'tailscale.firewall';
+
+try {
+	let result = syncCpwan();
+	if (!result.ok)
+		warn('Tailscale 同步 cpwan 失败：' + result.error + '\n');
+}
+catch (e) {
+	warn('Tailscale 同步 cpwan 异常\n');
+}
