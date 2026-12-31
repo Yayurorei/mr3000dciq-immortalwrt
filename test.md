@@ -2,6 +2,15 @@
 
 > 跨智能体共享的独立验收测试记录，按时间降序排列（已清理过时中间调试与旧版失败记录）。
 
+## 三 LuCI 应用统一校园网视觉样式与标准底部保存栏独立审计（2026-12-31 11:57）· PASS
+
+- **范围与结论**：仅定向审计三应用前端静态资源变更（后端 `rpcd/ucode`、`acl.d`、`menu.d`、`Makefile`、防火墙/网络模块及 `campus-portal` Lua 后端未改动，直接复用已通过结论）。**总体 PASS（P0: 0，P1: 0，P2: 1）**。
+- **静态门禁**：13/13 JS `node --check` 全过、3/3 `style.css` 括号闭合（`184/114/125` 对，零负深度）、16/16 前端文件 `0 CRLF`、零残留 `tailscale.form`/`tailscale.status`/`easytier.sections`/`easytier.status` 引用，核心模块中文注释清晰。
+- **`luci-app-campus-portal`**：`components.js` 与 `style.css` 字节级完整还原 `7fcb661`；5/5 前端文件与 `E:\Code\auto_dual_portal\multi-mt7981` SHA256 完全一致；`hqos.js` 与 `overview-v25.js` 保留 `.cp-*` 样式并正确接入底部保存栏（仅改流控跳过 `stage` 与无线重载、联合提交校验拦截与回滚、`cfgO.download_mbps`/`upload_mbps` 优先、`?v=...-hqos3` 缓存破坏）。
+- **`luci-app-tailscale`**：9 个 `luci.tailscale` RPC 契约参数名与类型 100% 对齐；`handleSave` 绝不触发 `up`/不发 `auth_key`，`handleSaveApply` 提交前清 `auth_key`/`reset` 并安全渲染 `NeedsLogin` `AuthURL`，`handleReset` 完整还原草稿；5s 轮询不覆写表单；`netfilter_mode='off'` 默认值与非 `off` 警示完好；样式与 Argon 明暗/宽屏对齐 `campus-portal`。
+- **`luci-app-easytier`**：40/40 配置字段与 `luci.easytier` 契约零遗漏，`save(payload, true/false)`、`check_toml` 直出后端文案、`uci`/`toml`/`server` 切模式保留草稿、`network_secret`+`keep_secret`、`machine_id` 禁 `-` 开头、`mtu` `1280..1500`、5s 轮询不覆写与样式对齐均通过。
+- **P2（已顺手修复并热部署实机验证 PASS）**：`view/tailscale/overview.js` 已补齐 `upRes.auth_url || (fresh && fresh.auth_url) || ''` 回退；`192.168.1.1` 实机部署 16 文件并清理 4 个旧脚本（`tailscale/{form,status}.js`、`easytier/{sections,status}.js`），16/16 静态资源返回 `HTTP 200`，三套应用实时 RPC（双拨 `2/2 healthy`、Tailscale `Running`/`netfilter_mode=off`/`hnat=1`、EasyTier `2.7.2`/`hnat=1`）全部正常。
+
 ## 三 LuCI 应用 25.12 规范改造 9 项缺陷定向复验与实机热部署（2026-12-31 11:44）· PASS
 
 - **范围与结论**：仅定向复验 `11:33` 审计检出的 **3 P0 + 2 P1 + 4 P2** 修复与 4 个改动 JS 文件的静态门禁（已通过项直接复用，未重复测试），并热部署至 `192.168.1.1` 联调。**9/9 复验 + 实机验证全部 PASS**。

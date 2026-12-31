@@ -2,6 +2,8 @@
 
 > 按时间降序精炼记录关键变更（已清理过时中间排错条目）。
 
+- **2026-12-31 11:59**：恢复 `luci-app-campus-portal` 原版高质感视觉样式（`style.css` / `components.js` 还原至 `7fcb661` 并保留「流控」接入标准底部栏与总览容量即时同步），并将 `luci-app-tailscale` 与 `luci-app-easytier` 全面统一为与校园网多拨完全一致的视觉设计体系（同源暗/亮 Argon 配色 Token、圆角卡片头底条、蓝色下划线标签栏、胶囊开关、全宽布局），同时三套应用均保留 LuCI 25.12 标准底部「保存并应用 / 保存 / 重置」操作栏与全部后端安全隔离；经独立 Reviewer 审计（0 P0 / 0 P1，并顺手修复 1 项 `AuthURL` 回退 P2）后热部署至 `192.168.1.1` 实机验证 16/16 静态资源与全部 RPC 正常。
+
 - **2026-12-31 11:44**：将 `luci-app-tailscale`、`luci-app-easytier` 与 `luci-app-campus-portal` 三套 LuCI 界面全面重构为 OpenWrt / ImmortalWrt 25.12 原生标准规范：`tailscale` 与 `easytier` 迁移至 `form.JSONMap` + 原生 `s.tab()`/`cbi-*` 控件并补齐 `luci.tailscale save_prefs` 与 `luci.easytier save(apply=false)` 以接入标准底部「保存并应用 / 保存 / 重置」操作栏（保留密钥隔离与零原始 UCI ACL）；`campus-portal` 统一 `.cbi-map`/`ul.cbi-tabmenu`/`.cbi-section`/`.cbi-value` 并把「流控」收归标准底部栏（仅改流控跳过 `stage` 与无线重载，总览分母优先读取配置容量）；经独立 Reviewer 两轮审计修复 3 P0 + 2 P1 + 4 P2 并复验 9/9 PASS，热部署 `192.168.1.1` 实机验证 16 项静态资源与全部 RPC 正常。
 
 - **2026-12-31 11:02**：根治 Tailscale 默认 `netfilter-mode=on` 创建 `table ip/ip6 mangle` 覆写高 8 位 `fwmark` 触发 `campus-portal` `forwarding_mark_conflict` 的冲突：将 `luci.tailscale` 与 `99-mr3000dciq-init` 默认 `netfilter_mode` 改为 `'off'`，并在 `settings.js` 添加醒目推荐与冲突提示（子网与出口转发交由 `tailscale_ui` 防火墙区域零冲突接管），实机验证双拨与 Tailscale 稳定共存。

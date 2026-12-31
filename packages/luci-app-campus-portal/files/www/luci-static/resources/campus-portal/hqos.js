@@ -3,8 +3,6 @@
 'require campus-portal.components as UI';
 'require campus-portal.copy as Copy';
 
-/* 硬件分层流控（HQoS）组件：跟踪独立草稿脏状态，统一并入 LuCI 底部保存动作栏。 */
-
 // 与固件的四级默认值同序。只恢复表内参数，保留用户的带宽和名单。
 var columns = [
 	['min_up', '保底上行 %', 0, 100], ['min_down', '保底下行 %', 0, 100],
@@ -17,6 +15,14 @@ var tiers = [
 	['L3', '常规默认', [0, 0, 90, 90, 4, 4]],
 	['L4', 'BT / P2P / 下载机', [0, 0, 80, 80, 1, 4]]
 ];
+
+function table(labels, body) {
+	return E('div', { 'class': 'cp-table-wrap' }, [
+		E('table', { 'class': 'cp-table' }, [
+			E('thead', {}, [E('tr', {}, labels.map(function(label) { return E('th', {}, label); }))]), body
+		])
+	]);
+}
 
 function validAddress(value) {
 	var parts = value.split('/'), ip = parts[0], v6 = ip.indexOf(':') !== -1;
@@ -80,17 +86,11 @@ function chips(main, key, readonly, useDropdown, onEdit) {
 	function paint() {
 		list.replaceChildren();
 		values.forEach(function(value, i) {
-			var remove = E('button', {
-				type: 'button',
-				'class': 'cp-chip-x',
-				'aria-label': '移除 ' + value,
-				disabled: readonly ? '' : null,
-				click: function() {
-					values.splice(i, 1);
-					paint();
-					if (onEdit) onEdit();
-				}
-			}, '×');
+			var remove = UI.btn('×', function() {
+				values.splice(i, 1);
+				paint();
+				if (onEdit) onEdit();
+			}, null, { 'class': 'cp-chip-x', 'aria-label': '移除 ' + value, disabled: readonly ? '' : null });
 			list.appendChild(E('span', { 'class': 'cp-chip cp-mono' }, [document.createTextNode(value), remove]));
 		});
 	}
@@ -122,14 +122,12 @@ function chips(main, key, readonly, useDropdown, onEdit) {
 		if (ev.key === 'Enter') { ev.preventDefault(); add(); }
 	});
 	paint();
-	var addBtn = UI.btn('添加', add, 'cbi-button-action cp-btn-sm', { disabled: readonly ? '' : null });
-	var controls = select ? [select, input, addBtn] : [input, addBtn];
-	return {
-		add: add,
-		setHosts: setHosts,
-		hasPending: function() { return !!pendingValue(); },
-		el: [list, E('div', { 'class': 'cp-field-inline' }, controls), error]
-	};
+	var controls = select
+		? [select, input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })]
+		: [input, UI.btn('添加', add, 'is-sm', { disabled: readonly ? '' : null })];
+	return { add: add, setHosts: setHosts, hasPending: function() { return !!pendingValue(); }, el: [
+		list, E('div', { 'class': 'cp-field-inline' }, controls), error
+	] };
 }
 
 function mbps(kbps) {
@@ -140,7 +138,6 @@ function mbps(kbps) {
 function counters(strip, rows) {
 	var totals = {};
 	var ids = [1, 2, 3, 4, 32, 33, 34, 35];
-	var colTitles = ['队列', '方向', '调度器', '保底', '封顶', '包数', '字节', '丢包'];
 	function state(label, enabled) {
 		return UI.pill(label + (enabled == null ? ' 未知' : enabled ? ' 已启用' : ' 已关闭'), enabled ? 'ok' : 'muted');
 	}
@@ -193,8 +190,8 @@ function counters(strip, rows) {
 			fields = fields.concat(q ? [q.sch, mbps(q.min_kbps), mbps(q.max_kbps), t.packets, t.bytes, t.drops] :
 				['—', '—', '—', '—', '—', '—']);
 			var warnRow = q && ((id === 1 || id === 32) ? t.drops > 0 : false);
-			rows.appendChild(E('tr', { 'class': 'tr' + (warnRow ? ' is-row-warn' : '') },
-				fields.map(function(v, ci) { return E('td', { 'class': 'td cp-num', 'data-title': colTitles[ci] }, String(v)); })));
+			rows.appendChild(E('tr', { 'class': warnRow ? 'is-row-warn' : '' },
+				fields.map(function(v) { return E('td', {}, String(v)); })));
 		});
 	}
 	render.reset = function() {
@@ -205,7 +202,7 @@ function counters(strip, rows) {
 
 function editor(cfg, options, onEdit) {
 	var main = cfg.main, disabled = options.readonly ? '' : null;
-	var preview = E('div', { 'class': 'cbi-value-description', 'aria-live': 'polite' });
+	var preview = E('div', { 'class': 'cp-muted', 'aria-live': 'polite' });
 	var budget = E('div', { 'aria-live': 'polite' });
 	var fields = [], inputs = [];
 	function number(value, label, min, max, changed) {
@@ -221,10 +218,9 @@ function editor(cfg, options, onEdit) {
 	var down = number(main.download, '总下行带宽', 1, 1000, update);
 	var up = number(main.upload, '总上行带宽', 1, 1000, update);
 	var headroom = number(100 - (main.percent == null ? 92 : main.percent), '预留余量', 0, 50, update);
-
-	// 暂存本页未提交的出口容量草稿，避免在其他标签页触发视图刷新时被覆盖。
 	var capDraft = {};
 	var capRows = [], capBox = E('div', { 'class': 'cp-hqos-caps' });
+	// 统一在流控页维护各出口上下行容量，方便一键汇总并与总览带宽进度条保持同步。
 	function buildOutletCaps() {
 		capRows = [];
 		var list = UI.array(options.outlets());
@@ -234,20 +230,16 @@ function editor(cfg, options, onEdit) {
 		}
 		var nodes = list.map(function(o, idx) {
 			var draft = o.id && capDraft[o.id];
-			var dlVal = draft ? draft.download_mbps : (o.download_mbps || 50);
-			var ulVal = draft ? draft.upload_mbps : (o.upload_mbps || 80);
-			var dlIn = UI.textInput(dlVal, {
+			var dlIn = UI.textInput(draft ? draft.download_mbps : (o.download_mbps || 50), {
 				type: 'number', required: '', min: 1, max: 10000, step: 1,
 				disabled: disabled, 'aria-label': '下行容量 ' + (o.id || idx)
 			});
-			var ulIn = UI.textInput(ulVal, {
+			var ulIn = UI.textInput(draft ? draft.upload_mbps : (o.upload_mbps || 80), {
 				type: 'number', required: '', min: 1, max: 10000, step: 1,
 				disabled: disabled, 'aria-label': '上行容量 ' + (o.id || idx)
 			});
 			var onCapInput = function() {
-				if (o.id) {
-					capDraft[o.id] = { download_mbps: dlIn.value, upload_mbps: ulIn.value };
-				}
+				if (o.id) capDraft[o.id] = { download_mbps: dlIn.value, upload_mbps: ulIn.value };
 				if (onEdit) onEdit();
 			};
 			dlIn.addEventListener('input', onCapInput);
@@ -279,7 +271,6 @@ function editor(cfg, options, onEdit) {
 			mbps(main.download * main.percent * 10) + ' / ↑' + mbps(main.upload * main.percent * 10) +
 			'（将排队留在路由器芯片内，防止全速下载挤卡上网与 1080p 视频）';
 	}
-
 	var sum = UI.btn('按各出口容量汇总', function() {
 		var dl = 0, ul = 0;
 		capRows.forEach(function(item) {
@@ -291,12 +282,10 @@ function editor(cfg, options, onEdit) {
 		if (ul > 0) up.value = Math.min(1000, ul);
 		update();
 		if (onEdit) onEdit();
-	}, 'cbi-button-action cp-btn-sm', { disabled: disabled });
-
+	}, 'is-sm', { disabled: disabled });
 	var bypass = chips(main, 'bypass_ip', options.readonly, true, onEdit);
 	var low = chips(main, 'low_ip', options.readonly, true, onEdit);
 	var game = chips(main, 'game_port', options.readonly, false, onEdit);
-
 	function checkBudget() {
 		var us = 0, ds = 0, invalid = false;
 		fields.forEach(function(row, i) {
@@ -315,43 +304,34 @@ function editor(cfg, options, onEdit) {
 			(ok ? '' : ' ' + Copy.error(invalid ? 'invalid_hqos_tier' : 'invalid_hqos_sum'));
 		return ok;
 	}
-
 	var body = E('tbody', {}, tiers.map(function(tier, i) {
 		var row = columns.map(function(col) {
 			return number(cfg['l' + (i + 1)][col[0]], tier[0] + ' ' + col[1], col[2], col[3], checkBudget);
 		});
 		fields.push(row);
-		return E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td', 'data-title': '流量分级' }, [E('strong', {}, tier[0]), E('div', { 'class': 'cp-muted' }, tier[1])])
-		].concat(row.map(function(el, j) {
-			return E('td', { 'class': 'td', 'data-title': columns[j][1] }, [el]);
-		})));
+		return E('tr', {}, [E('td', {}, [E('strong', {}, tier[0]), E('div', { 'class': 'cp-muted' }, tier[1])])]
+			.concat(row.map(function(el) { return E('td', {}, [el]); })));
 	}));
-
-	var restore = UI.btn('恢复四级默认', function() {
+	var restore = UI.btn('恢复推荐预设', function() {
 		fields.forEach(function(row, i) {
 			row.forEach(function(el, j) { el.value = tiers[i][2][j]; });
 		});
 		checkBudget();
 		if (onEdit) onEdit();
-	}, 'cbi-button-neutral cp-btn-sm', { disabled: disabled });
-
+	}, 'is-sm', { disabled: disabled });
 	var advanced = UI.fold('高级设置 · 四级带宽与硬件队列', [
-		UI.table(['流量分级'].concat(columns.map(function(c) { return c[1]; })), body),
-		E('div', { 'class': 'cp-hqos-line cp-mt-sm' }, [budget, restore]),
-		UI.field('下载机强制低优', low.el, '列表中的设备或网段强制进入 L4，白名单优先。'),
-		UI.field('自定义游戏 UDP 端口', game.el, '匹配的 UDP 流量优先进入 L1，下载机规则优先。'),
-		E('div', { 'class': 'cp-subhead' }, [
+		E('div', { 'class': 'cp-form' }, [
+			table(['流量分级'].concat(columns.map(function(c) { return c[1]; })), body),
+			E('div', { 'class': 'cp-hqos-line' }, [budget, restore]),
+			UI.field('下载机强制低优', low.el, '列表中的设备或网段强制进入 L4，白名单优先。'),
+			UI.field('自定义游戏 UDP 端口', game.el, '匹配的 UDP 流量优先进入 L1，下载机规则优先。'),
 			E('strong', {}, '硬件 QDMA 队列明细'),
-			E('div', { 'class': 'cp-muted' }, '计数器读取后清零。包数、字节和丢包为本页各次读取的合计。')
-		]),
-		UI.table(['队列', '方向', '调度器', '保底', '封顶', '包数', '字节', '丢包'], options.rows)
+			E('div', { 'class': 'cp-muted' }, '计数器读取后清零。包数、字节和丢包为本页各次读取的合计。'),
+			table(['队列', '方向', '调度器', '保底', '封顶', '包数', '字节', '丢包'], options.rows)
+		])
 	], false);
-
 	update();
 	checkBudget();
-
-	// 供底部 LuCI 标准保存栏统一校验与收集流控提交载荷。
 	function validate(onInvalid) {
 		var reveal = function(openAdv) {
 			if (openAdv) advanced.open = true;
@@ -382,20 +362,19 @@ function editor(cfg, options, onEdit) {
 		if (Object.keys(caps).length) payload.outlet_capacities = caps;
 		return { ok: true, payload: payload, capacities: caps };
 	}
-
 	return {
-		el: E('div', { 'class': 'cp-hqos-editor' }, [
-			UI.field('启用流控', UI.toggle(main.enabled === '1', function(on) {
+		el: E('div', { 'class': 'cp-form' }, [
+			UI.toggle(main.enabled === '1', function(on) {
 				main.enabled = on ? '1' : '0';
 				if (onEdit) onEdit();
-			}, '启用硬件分层 HQoS', options.readonly)),
+			}, '启用流控（硬件分层 HQoS）', options.readonly),
 			UI.field('各出口上下行容量', capBox, '用于总览带宽占比显示，也可一键汇总到下方总带宽。'),
 			UI.field('总下行带宽（Mbps）', E('div', { 'class': 'cp-hqos-line' }, [down, sum])),
 			UI.field('总上行带宽（Mbps）', up),
 			UI.field('预留余量（%）', [headroom, preview]),
-			UI.field('不限速白名单', bypass.el, '白名单设备直接走硬件 HNAT 不限速通道，不参与流控限速。'),
+			UI.field('不限速白名单', bypass.el, '白名单设备直接走硬件 HNAT 不限速通道，不参与流控限速'),
 			advanced,
-			E('div', { 'class': 'cbi-value-description cp-hqos-hint' }, '修改后请使用页面底部的「保存并应用」或「保存」统一生效；仅改动流控与出口容量时不会触发无线重载。')
+			E('div', { 'class': 'cp-muted' }, '修改后请使用页面底部「保存并应用」或「保存」统一生效；仅改动流控与出口容量时不会重载无线。')
 		]),
 		setHosts: function(hosts) {
 			bypass.setHosts(hosts);
@@ -410,17 +389,15 @@ function editor(cfg, options, onEdit) {
 
 return baseclass.extend({
 	create: function(options) {
-		var strip = E('div', { 'class': 'cp-hqos-line cp-hqos-strip' });
+		var strip = E('div', { 'class': 'cp-hqos-line' });
 		var form = E('div', {}, '正在读取流控配置…');
-		var notice = E('div', { role: 'status', 'class': 'cp-hqos-notice' });
+		var notice = E('div', { role: 'status' });
 		var rows = E('tbody'), render = counters(strip, rows);
 		var saving = false, reading = null, ready = false, viewRef = null;
 		var dirty = false, editSeq = 0;
 
 		function notifyDirty() {
-			if (typeof options.onDirtyChange === 'function') {
-				options.onDirtyChange(isDirty());
-			}
+			if (typeof options.onDirtyChange === 'function') options.onDirtyChange(isDirty());
 		}
 		function markEdited() {
 			editSeq++;
@@ -431,7 +408,7 @@ return baseclass.extend({
 			return !!(ready && (dirty || (viewRef && viewRef.hasPending())));
 		}
 		function message(text, error) {
-			notice.className = 'cp-hqos-notice ' + (error ? 'cp-field-error' : 'cp-muted');
+			notice.className = error ? 'cp-field-error' : 'cp-muted';
 			notice.textContent = text;
 		}
 		function unavailable() {
@@ -466,7 +443,7 @@ return baseclass.extend({
 			if (!ready || !viewRef) return { ok: false };
 			return viewRef.validate(onInvalid);
 		}
-		// 由底部标准保存栏调用：提交冻结快照并同步出口容量，完成后仅在未发生新编辑时清除脏标记。
+		// 由底部标准保存栏统一触发：先冻结提交内容，保存期间继续编辑的草稿不会被后续刷新覆盖。
 		function apply(opts) {
 			if (saving || options.readonly || !ready || !viewRef) return Promise.resolve(false);
 			var payload = opts && opts.payload;
@@ -488,15 +465,13 @@ return baseclass.extend({
 					unavailable();
 					return false;
 				}
-				if (res.outlet_capacities && options.onCapacitySaved) {
-					options.onCapacitySaved(res.outlet_capacities);
-				}
+				if (res.outlet_capacities && options.onCapacitySaved) options.onCapacitySaved(res.outlet_capacities);
 				if (editSeq === startSeq) {
 					dirty = false;
 					if (viewRef && viewRef.clearCapDraft) viewRef.clearCapDraft();
 					notifyDirty();
 				}
-				message('已应用流控设置。', false);
+				message('已应用提交时的流控设置。', false);
 				return true;
 			}).catch(function(err) {
 				message(err.message, true);
@@ -506,7 +481,6 @@ return baseclass.extend({
 				return refresh();
 			});
 		}
-		// 响应底部「重置」动作：清空脏状态并重新拉取 hqos_status 恢复表单。
 		function reset() {
 			dirty = false;
 			editSeq++;
@@ -518,11 +492,10 @@ return baseclass.extend({
 				return refresh();
 			});
 		}
-
 		var pane = E('div', { 'class': 'cp-pane cp-hqos' }, [
-			UI.card('硬件流控 (HQoS)', [strip, form, notice], [
-				UI.btn('重置本页计数', function() { render.reset(); return refresh(); }, 'cbi-button-neutral cp-btn-sm'),
-				UI.btn('刷新队列统计', refresh, 'cbi-button-action cp-btn-sm')
+			UI.card('流控', [E('div', { 'class': 'cp-form' }, [strip, form, notice])], [
+				UI.btn('重置本页计数', function() { render.reset(); return refresh(); }, 'is-sm is-ghost'),
+				UI.btn('刷新队列统计', refresh, 'is-sm')
 			])
 		]);
 		return {

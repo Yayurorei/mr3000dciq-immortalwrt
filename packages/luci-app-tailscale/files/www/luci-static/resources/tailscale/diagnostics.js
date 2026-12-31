@@ -1,30 +1,33 @@
 'use strict';
 'require baseclass';
 'require tailscale.api as api';
-'require tailscale.status as S';
+'require tailscale.components as UI';
+
+/* 接口与日志标签页：展示网卡指标、防火墙/HNAT/校园网多拨诊断与实时脱敏日志。 */
 
 function listText(values) {
 	return Array.isArray(values) ? values.filter(Boolean).join('、') || '—' : '—';
 }
 
-// 使用原生 LuCI table 展示诊断指标，轮询时仅更新变化单元格，保留日志滚动位置。
-function createTablePanel(title) {
-	const table = E('table', { 'class': 'table ts-diag-table' });
-	const wrapper = E('div', { 'class': 'ts-diag-block' }, [
-		S.label('h4', title),
-		table
-	]);
+// 构建统一风格的诊断指标卡片，轮询时仅就地更新发生变化的单元格。
+function createDiagCard(title) {
+	const tbody = E('tbody');
+	const card = UI.card(title, [
+		E('div', { 'class': 'ts-table-wrap' }, [
+			E('table', { 'class': 'ts-table ts-diag-table' }, [ tbody ])
+		])
+	], null, true);
 
 	function row(name, valueNode) {
-		table.appendChild(E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td left', 'width': '40%' }, name),
-			E('td', { 'class': 'td left' }, [ valueNode ])
+		tbody.appendChild(E('tr', {}, [
+			UI.label('td', name),
+			E('td', {}, [ valueNode ])
 		]));
 		return valueNode;
 	}
 
 	function metric(name, mono) {
-		const node = row(name, S.label('span', '—', mono ? 'ts-mono' : ''));
+		const node = row(name, UI.label('span', '—', mono ? 'ts-mono' : ''));
 		return value => {
 			const text = value == null ? '—' : String(value);
 			if (node.textContent !== text)
@@ -34,22 +37,20 @@ function createTablePanel(title) {
 
 	// 缺少检查结果时显示未知，避免误报为关闭。
 	function check(name, yes, no, offTone) {
-		const node = row(name, S.badge('未知'));
+		const node = row(name, UI.tag('未知'));
 		return value => {
 			const text = value == null ? '未知' : (value ? yes : no);
-			const cls = 'ts-badge' + (value == null ? '' : (value ? ' ts-ok' : (offTone ? ' ' + offTone : '')));
-			if (node.textContent !== text)
-				node.textContent = text;
-			if (node.className !== cls)
-				node.className = cls;
+			const tone = value == null ? '' : (value ? 'ok' : (offTone || ''));
+			UI.setTag(node, text, tone);
 		};
 	}
 
-	return { element: wrapper, metric, check };
+	return { element: card, metric, check };
 }
 
 function create() {
-	const nic = createTablePanel('网卡 tailscale0');
+	// 卡片 1：网卡 tailscale0 指标
+	const nic = createDiagCard('网卡 tailscale0');
 	const ifaceState = nic.metric('接口状态');
 	const mtu = nic.metric('最大传输单元（MTU）', true);
 	const ipv4 = nic.metric('IPv4 地址', true);
@@ -57,8 +58,9 @@ function create() {
 	const rx = nic.metric('累计接收', true);
 	const tx = nic.metric('累计发送', true);
 
-	const fw = createTablePanel('防火墙与硬件加速检查');
-	const zone = fw.check('Tailscale 防火墙区域（tailscale_ui）', '已启用', '未启用', 'ts-warn');
+	// 卡片 2：防火墙、HNAT 与校园网多拨诊断
+	const fw = createDiagCard('防火墙与硬件加速检查');
+	const zone = fw.check('Tailscale 防火墙区域（tailscale_ui）', '已启用', '未启用', 'warn');
 	const toLan = fw.check('组网设备访问局域网', '允许', '未放行');
 	const toTs = fw.check('局域网访问组网设备', '允许', '未放行');
 	const toWan = fw.check('组网设备访问外网', '允许', '未放行');
@@ -67,7 +69,7 @@ function create() {
 	const outlets = fw.metric('已放行的外网出口');
 	const campus = fw.check('校园网多拨放行规则', '已检测到', '未检测到');
 	const port = fw.metric('校园网入站端口', true);
-	const bypass = fw.check('HNAT 旁路表（tunnel_hnat_bypass）', '已检测到', '未检测到', 'ts-warn');
+	const bypass = fw.check('HNAT 旁路表（tunnel_hnat_bypass）', '已检测到', '未检测到', 'warn');
 
 	function update(s) {
 		const iface = (s && s.iface) || {};
@@ -75,8 +77,8 @@ function create() {
 		mtu(iface.exists ? iface.mtu : null);
 		ipv4(listText(iface.exists && iface.ipv4));
 		ipv6(listText(iface.exists && iface.ipv6));
-		rx(S.bytes(iface.exists ? iface.rx_bytes : null));
-		tx(S.bytes(iface.exists ? iface.tx_bytes : null));
+		rx(UI.bytes(iface.exists ? iface.rx_bytes : null));
+		tx(UI.bytes(iface.exists ? iface.tx_bytes : null));
 
 		const access = (s && s.access_control) || {};
 		zone(access.zone_active);
@@ -93,26 +95,29 @@ function create() {
 		bypass(s && s.hnat_bypass);
 	}
 
-	const refreshBtn = S.button('刷新日志', refreshLogs, 'cbi-button-action');
-	const errorBox = E('div', { 'class': 'alert-message warning ts-hidden', role: 'status' });
+	// 卡片 3：实时脱敏日志（保留滚动位置 + 手动刷新按钮）
+	const refreshBtn = UI.btn('刷新日志', refreshLogs, 'is-sm');
+	const errorBanner = E('div', { 'class': 'ts-banner is-warn ts-hidden', role: 'status', style: 'margin-bottom:10px' });
 	const logPre = E('pre', {
-		'class': 'ts-log',
+		'class': 'ts-pre',
 		'aria-label': '实时日志',
 		tabindex: '0'
 	}, '切换至此标签页后自动加载日志…');
 
-	const element = E('div', { 'class': 'ts-diag-wrap' }, [
-		nic.element,
-		fw.element,
-		E('div', { 'class': 'ts-diag-block' }, [
-			E('div', { 'class': 'ts-diag-header' }, [
-				S.label('h4', '实时脱敏日志'),
-				S.label('span', '最近 120 行 · 每 5 秒自动刷新', 'ts-muted'),
-				refreshBtn
-			]),
-			errorBox,
-			logPre
-		])
+	const logCard = UI.card('实时脱敏日志', [
+		errorBanner,
+		logPre
+	], [
+		UI.label('span', '最近 120 行 · 每 5 秒自动刷新', 'ts-muted'),
+		refreshBtn
+	]);
+
+	const element = E('div', { 'class': 'ts-pane' }, [
+		E('div', { 'class': 'ts-diag-grid' }, [
+			nic.element,
+			fw.element
+		]),
+		logCard
 	]);
 
 	// 手动刷新与轮询共用同一入口，读取失败时保留上次日志内容。
@@ -125,8 +130,8 @@ function create() {
 			const res = await api.logs();
 			if (!res || !res.ok || !Array.isArray(res.lines))
 				throw new Error();
-			errorBox.textContent = '';
-			errorBox.classList.add('ts-hidden');
+			errorBanner.textContent = '';
+			errorBanner.classList.add('ts-hidden');
 			const text = res.lines.join('\n') || '暂无 Tailscale 日志。';
 			if (logPre.textContent === text)
 				return;
@@ -137,8 +142,8 @@ function create() {
 			logPre.textContent = text;
 			logPre.scrollTop = follow ? logPre.scrollHeight : top;
 		} catch (err) {
-			errorBox.textContent = '日志读取失败，请稍后重试。';
-			errorBox.classList.remove('ts-hidden');
+			errorBanner.textContent = '日志读取失败，请稍后重试。';
+			errorBanner.classList.remove('ts-hidden');
 		} finally {
 			reading = false;
 			refreshBtn.disabled = false;

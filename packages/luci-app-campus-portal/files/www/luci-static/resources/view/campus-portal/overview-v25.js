@@ -42,7 +42,7 @@ function notifyOk(msg) {
 }
 
 function ensureStylesheet() {
-	var v = version + '-cbi1';
+	var v = version + '-hqos3';
 	var href = L.resource('campus-portal/style.css') + '?v=' + v;
 	if (document.querySelector('link[data-cp-style="' + v + '"]')) return;
 	document.head.appendChild(E('link', {
@@ -53,11 +53,94 @@ function ensureStylesheet() {
 }
 
 function renderCategoryIcon(cat) {
-	return UI.categoryIcon(cat);
+	if (UI && typeof UI.categoryIcon === 'function') return UI.categoryIcon(cat);
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('viewBox', '0 0 16 16');
+	svg.setAttribute('width', '14');
+	svg.setAttribute('height', '14');
+	svg.setAttribute('fill', 'none');
+	svg.setAttribute('stroke', 'currentColor');
+	svg.setAttribute('stroke-width', '1.5');
+	svg.setAttribute('stroke-linecap', 'round');
+	svg.setAttribute('stroke-linejoin', 'round');
+	var isMobile = cat === 'mobile';
+	if (isMobile) {
+		var r = document.createElementNS(ns, 'rect');
+		r.setAttribute('x', '4'); r.setAttribute('y', '1.75'); r.setAttribute('width', '8'); r.setAttribute('height', '12.5'); r.setAttribute('rx', '2.2');
+		var l = document.createElementNS(ns, 'line');
+		l.setAttribute('x1', '7'); l.setAttribute('y1', '11.6'); l.setAttribute('x2', '9'); l.setAttribute('y2', '11.6');
+		svg.appendChild(r); svg.appendChild(l);
+	} else {
+		var s = document.createElementNS(ns, 'rect');
+		s.setAttribute('x', '1.75'); s.setAttribute('y', '2.5'); s.setAttribute('width', '12.5'); s.setAttribute('height', '8.25'); s.setAttribute('rx', '2');
+		var p = document.createElementNS(ns, 'path');
+		p.setAttribute('d', 'M5.5 13.5h5M8 10.75v2.75');
+		svg.appendChild(s); svg.appendChild(p);
+	}
+	var tip = isMobile ? '移动终端' : '电脑终端';
+	var cls = 'cp-icon-badge ' + (isMobile ? 'is-cat-mobile' : 'is-cat-computer');
+	return E('span', { 'class': cls, title: tip, 'aria-label': tip }, [svg]);
 }
 
 function renderOperatorIcon(op) {
-	return UI.operatorIcon(op);
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('aria-hidden', 'true');
+	var addFill = function(d, fill) {
+		var p = document.createElementNS(ns, 'path');
+		p.setAttribute('d', d);
+		if (fill) p.setAttribute('fill', fill);
+		svg.appendChild(p);
+	};
+	var addStroke = function(d) {
+		var p = document.createElementNS(ns, 'path');
+		p.setAttribute('d', d);
+		svg.appendChild(p);
+	};
+	var tip = '未设运营商', tone = 'muted';
+	if (op === 'telecom') {
+		tip = '中国电信'; tone = 'telecom';
+		svg.setAttribute('viewBox', '-40 -65 1685 1685');
+		svg.setAttribute('width', '16');
+		svg.setAttribute('height', '16');
+		addFill('M1014.229 261s-28-31-65-31c0 0-81 0-136 175 0 0-47 153-47 380 0 0 0 214 44 365 0 0 44 153 108 153 0 0 45 0 83-84 0 0 38-84 54-221l120-30s-31 255-127 420c0 0-99 166-224 166 0 0-150 0-256-225 0 0-106-225-106-544 0 0 0-319 106-546 0 0 106-226 256-226 0 0 150 0 257 230l-67 18', 'currentColor');
+		addFill('M1436.229 568s-207 171-537 254c0 0-331 82-594 28 0 0-263-56-302-217 0 0-33-134 112-282 0 0 143-147 400-245l17 66s-150 64-233 145c0 0-85 85-66 158 0 0 25 93 201 121 0 0 175 27 402-29 0 0 225-56 369-163 0 0 142-108 118-202 0 0-20-81-164-116l-22-86s187 7 311 69c0 0 127 62 153 167 0 0 41 160-165 332', 'currentColor');
+	} else if (op === 'mobile') {
+		tip = '中国移动'; tone = 'mobile';
+		svg.setAttribute('viewBox', '164.5 15 57 57');
+		svg.setAttribute('width', '17');
+		svg.setAttribute('height', '17');
+		addFill('M217.9 49.2c-4.6-6.1-11.5-12.3-13.4-13.9-1.3-1.1-2.7-1.6-4-1.6-1.3 0-2.6.6-3.7 1.5-.2.2-.5.5-.9.8-2.7 2.3-11.2 10.1-11.4 10.3-.6.6-1.5 1-2.4 1-.8 0-1.7-.4-2.6-1.2-.6-.6-3.5-2.9-6.9-6.7-2.1-2.3-3.8-4.4-3.8-4.4s-.4.8-.6 1.3c-.2.5 0 .7.1.9 1.1 1.6 6.3 7.8 13.4 13.9 1.3 1.1 2.7 1.6 4 1.6 1.3 0 2.6-.6 3.7-1.5.2-.2.6-.5.9-.8 2.7-2.3 7.9-7 10.3-9.3.5-.5.9-.8 1.1-1 .6-.6 1.5-1 2.4-1 .8 0 1.7.4 2.6 1.2 1.5 1.3 4 3.6 6.9 6.6 2.1 2.3 3.8 4.4 3.8 4.4s.4-.8.6-1.4c.1-.3 0-.6-.1-.7', 'var(--cp-op-mobile-green, #95c11f)');
+		addFill('M190.5 26.8c-2.4 1.7-12.2 10.8-14.1 13 0 0 1.4 1.5 3.4 3.2.5.5 1.2.4 1.7-.2C185.3 39 193 32.2 194 31.4c2.9-2.5 6.3-2.7 9.4-.4 7.5 5.6 14.2 14.5 15.3 16.2 0 0 .2-.8.3-1.5 0 0 .1-.7-.2-1.3-7.1-10.2-14.6-16.5-17.5-18.1-3.2-1.7-7-2.3-10.8.5', 'currentColor');
+		addFill('M182.5 21.4c-4.8 3.9-11.1 9.7-12.7 11.4 0 0 1.2 1.5 3 3.3.4.3.7.2 1.1-.1 4.8-4.6 10-9.4 13-11.7 5.1-3.9 11-4.3 16.9.3 2.2 1.7 4.1 3.4 6.9 6.3 3.6 3.9 5.9 7.2 8.5 10.9 0 0 0-1-.3-2.3 0-.2-.1-.6-.3-.9-.5-1-2.8-4.9-6.1-8.7-6.5-7.6-10.6-9.9-13.3-11.3-3.4-1.8-10.2-2.3-16.7 2.8', 'currentColor');
+		addFill('M195.6 59.7c2.4-1.7 12.2-10.8 14.1-13 0 0-1.4-1.5-3.4-3.2-.5-.5-1.2-.4-1.7.2C200.7 47.4 193 54.2 192 55c-2.9 2.5-6.3 2.7-9.4.4-7.5-5.6-14.2-14.5-15.3-16.2 0 0-.2.8-.3 1.5 0 0-.1.7.2 1.3 7.1 10.2 14.6 16.5 17.5 18.1 3.3 1.8 7.1 2.3 10.9-.4', 'currentColor');
+		addFill('M203.5 65c4.8-3.9 11.1-9.7 12.7-11.4 0 0-1.2-1.5-3-3.3-.4-.3-.7-.2-1 .1-4.8 4.6-10 9.4-13 11.7-5.1 3.9-11 4.3-16.9-.3-2.2-1.7-4.1-3.4-6.9-6.3-3.6-3.9-5.9-7.2-8.5-10.9 0 0 0 .9.3 2.3.1.2.1.6.3.9.5 1 2.8 4.9 6.1 8.8 6.5 7.6 10.6 9.9 13.3 11.3 3.4 1.7 10.2 2.3 16.6-2.9', 'currentColor');
+	} else if (op === 'unicom') {
+		tip = '中国联通'; tone = 'unicom';
+		svg.setAttribute('viewBox', '70 -13 91 91');
+		svg.setAttribute('width', '17');
+		svg.setAttribute('height', '17');
+		addFill('M128.785 56.0803c-1.4937 1.495-3.915 1.495-5.4137 0-1.4413-1.44-2.7063-2.71-2.7063-2.71l4.0938-4.095-5.1488-5.1475-4.095 4.0975-4.0975-4.0975-5.15 5.1475 4.0975 4.095s-1.27 1.27-2.7075 2.71c-1.4962 1.495-3.9237 1.495-5.4175 0-1.495-1.4937-1.495-3.9212 0-5.415 1.5725-1.57 13.2188-13.3287 13.2188-13.3287s11.7562 11.7587 13.3262 13.3287c1.4975 1.4938 1.4975 3.9213 0 5.415zm-26.545-42.26c-1.495-1.495-1.495-3.9212 0-5.415 1.4938-1.4962 3.9213-1.4962 5.4175 0 1.4375 1.44 2.7075 2.7075 2.7075 2.7075l-4.0975 4.0975 5.15 5.145 4.0975-4.095 4.095 4.095 5.1488-5.145-4.0938-4.0975s1.265-1.2675 2.7063-2.7075c1.4987-1.4962 3.92-1.4962 5.4137 0 1.4975 1.4938 1.4975 3.92 0 5.415-1.57 1.5688-13.3262 13.3275-13.3262 13.3275S103.8125 15.3891 102.24 13.8203zm18.42 18.4225s12.07-12.0662 13.275-13.2725c4.34-4.3425 4.34-11.375 0-15.7162-4.3362-4.3388-11.3737-4.3388-15.7125 0-1.705 1.7025-2.7075 2.7075-2.7075 2.7075s-1.0075-1.005-2.7075-2.7075c-4.3437-4.3388-11.3762-4.3388-15.7175 0-4.34 4.3412-4.34 11.3737 0 15.7162 1.2063 1.2063 13.275 13.2725 13.275 13.2725S98.2963 44.3116 97.09 45.5153c-4.34 4.34-4.34 11.375 0 15.715 4.3413 4.34 11.3738 4.34 15.7175 0 1.7-1.7012 2.7075-2.71 2.7075-2.71s1.0025 1.0088 2.7075 2.71c4.3388 4.34 11.3763 4.34 15.7125 0 4.34-4.34 4.34-11.375 0-15.715-1.205-1.2037-13.275-13.2725-13.275-13.2725zm29.1475 2.7075c-1.495 1.4938-3.9212 1.4938-5.4175 0a4902.0982 4902.0982 0 00-2.7075-2.7075l2.7075-2.7075c1.4963-1.4962 3.9225-1.4962 5.4175 0 .7475.7475 1.1213 1.7263 1.1213 2.7075 0 .9813-.3738 1.96-1.1213 2.7075zm5.15-10.565c-4.3412-4.3425-11.3787-4.3425-15.7175 0-1.2425 1.2438-2.7075 2.7075-2.7075 2.7075l-4.0962-4.0937-5.1475 5.1462 4.0975 4.0975-4.0975 4.095 5.1475 5.1475 4.0962-4.095 2.7075 2.71c4.3388 4.3388 11.3763 4.3388 15.7175 0 2.1688-2.17 3.2538-5.0125 3.2538-7.8575 0-2.8462-1.085-5.6875-3.2538-7.8575zm-68.43 10.565c-1.4975 1.4938-3.9237 1.4938-5.4175 0-.7475-.7475-1.1187-1.7262-1.1187-2.7075 0-.9812.3712-1.96 1.1187-2.7075 1.4938-1.4962 3.92-1.4962 5.4175 0l2.7075 2.7075s-1.4925 1.4913-2.7075 2.7075zm11.9525 6.535l5.15-5.1475-4.1-4.095 4.1-4.0975-5.15-5.1462-4.095 4.0937-2.7075-2.7075c-4.34-4.3425-11.3787-4.3425-15.7175 0-2.1687 2.17-3.2537 5.0113-3.2537 7.8575 0 2.845 1.085 5.6875 3.2537 7.8575 4.3388 4.3388 11.3775 4.3388 15.7175 0 1.2438-1.2437 2.7075-2.71 2.7075-2.71l4.095 4.095', 'currentColor');
+	} else {
+		svg.setAttribute('viewBox', '0 0 16 16');
+		svg.setAttribute('width', '14');
+		svg.setAttribute('height', '14');
+		svg.setAttribute('fill', 'none');
+		svg.setAttribute('stroke', 'currentColor');
+		svg.setAttribute('stroke-width', '1.5');
+		svg.setAttribute('stroke-linecap', 'round');
+		svg.setAttribute('stroke-linejoin', 'round');
+		if (op === 'campus') {
+			tip = '校园网'; tone = 'campus';
+			addStroke('M1.8 6.4L8 3.2l6.2 3.2L8 9.6 1.8 6.4Z');
+			addStroke('M4.4 7.8v3.1c0 1 1.6 1.9 3.6 1.9s3.6-.9 3.6-1.9V7.8');
+		} else {
+			addStroke('M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z');
+			addStroke('M2.8 8h10.4');
+		}
+	}
+	return E('span', { 'class': 'cp-icon-badge is-op-' + tone, title: tip, 'aria-label': tip }, [svg]);
 }
 
 function validIpv4(v) {
@@ -184,10 +267,9 @@ return view.extend({
 	// 手动和定时重试共用同一请求。拿到完整数据后才初始化轮询和表单。
 	waitForRouter: function() {
 		var self = this, timer, busy = false;
-		var button = UI.btn('立即重试', retry, 'cbi-button-action');
-		var panel = E('div', { 'class': 'cbi-map cp-app', id: 'cbi-campus-portal' }, [
-			E('h2', { name: 'content' }, '校园网多拨'),
-			UI.card('连接恢复中', [E('div', { 'class': 'cp-banner is-warn', role: 'status' }, [
+		var button = UI.btn('立即重试', retry);
+		var panel = E('div', { 'class': 'cp-app' }, [
+			UI.card('校园网多拨', [E('div', { 'class': 'cp-banner is-warn', role: 'status' }, [
 				E('span', {}, '正在等待路由器/无线重载恢复，3 秒后自动重试…'), button
 			])])
 		]);
@@ -224,7 +306,7 @@ return view.extend({
 		this.expandedOutlets = {};
 		this.pollTick = 0;
 
-		/* 原生 LuCI 顶栏（cbi-map 标题与描述 + 状态/快捷操作） */
+		/* Top Header */
 		this.headerPill = UI.pill('加载中', 'muted');
 		this.dirtyBadge = E('span', { 'class': 'cp-dirty-dot', hidden: '' }, '● 有未保存修改');
 		this.enableToggle = UI.toggle(this.cfg.global.enabled === '1', function(val) {
@@ -232,21 +314,20 @@ return view.extend({
 			self.markDirty();
 		}, '启用服务', this.readonly);
 
-		var header = E('div', { 'class': 'cp-map-head' }, [
+		var header = E('div', { 'class': 'cp-header' }, [
 			E('div', { 'class': 'cp-header-left' }, [
-				E('h2', { name: 'content' }, '校园网多拨'),
+				E('h2', { 'class': 'cp-title' }, '校园网多拨'),
 				this.headerPill,
 				this.dirtyBadge
 			]),
 			E('div', { 'class': 'cp-header-actions' }, [
 				this.enableToggle,
-				UI.btn('重登全部', function() { return self.doRelogin('all'); }, 'cbi-button-action cp-btn-sm', { disabled: this.readonly ? '' : null }),
-				UI.btn('预览变更', function() { return self.showPreview(); }, 'cbi-button-neutral cp-btn-sm')
+				UI.btn('重登全部', function() { return self.doRelogin('all'); }, null, { disabled: this.readonly ? '' : null }),
+				UI.btn('预览变更', function() { return self.showPreview(); })
 			])
 		]);
-		var mapDescr = E('div', { 'class': 'cbi-map-descr' }, '校园网有线/无线双模多拨、内穿固定出口与 MTK 硬件分层流控管理中心。');
 
-		/* 原生 LuCI 标签栏（ul.cbi-tabmenu > li.cbi-tab / li.cbi-tab-disabled > a） */
+		/* 主标签栏 */
 		var tabDefs = [
 			['overview', '总览'],
 			['outlets', '出口与账号'],
@@ -254,28 +335,19 @@ return view.extend({
 			['hqos', '流控'],
 			['system', '系统与诊断']
 		];
-		this.tabItems = {};
-		this.tabLinks = {};
+		this.tabButtons = {};
 		this.tabPanes = {};
 
-		var tabBar = E('ul', { 'class': 'cbi-tabmenu', role: 'tablist' }, tabDefs.map(function(t) {
-			var active = t[0] === self.activeTab;
-			var link = E('a', {
-				href: '#',
+		var tabBar = E('div', { 'class': 'cp-tabs', role: 'tablist' }, tabDefs.map(function(t) {
+			var b = E('button', {
+				type: 'button',
+				'class': 'cp-tab' + (t[0] === self.activeTab ? ' is-active' : ''),
 				role: 'tab',
-				'aria-selected': active ? 'true' : 'false',
-				click: function(ev) {
-					ev.preventDefault();
-					self.switchTab(t[0]);
-				}
+				'aria-selected': t[0] === self.activeTab ? 'true' : 'false',
+				click: function() { self.switchTab(t[0]); }
 			}, t[1]);
-			var li = E('li', {
-				'class': active ? 'cbi-tab' : 'cbi-tab-disabled',
-				role: 'presentation'
-			}, [link]);
-			self.tabItems[t[0]] = li;
-			self.tabLinks[t[0]] = link;
-			return li;
+			self.tabButtons[t[0]] = b;
+			return b;
 		}));
 
 		this.tabPanes.overview = this.buildOverviewPane();
@@ -309,9 +381,8 @@ return view.extend({
 			if (k !== self.activeTab) self.tabPanes[k].setAttribute('hidden', '');
 		});
 
-		var root = E('div', { 'class': 'cbi-map cp-app', id: 'cbi-campus-portal' }, [
+		var root = E('div', { 'class': 'cp-app' }, [
 			header,
-			mapDescr,
 			tabBar,
 			this.tabPanes.overview,
 			this.tabPanes.outlets,
@@ -338,10 +409,10 @@ return view.extend({
 	switchTab: function(id) {
 		var self = this;
 		this.activeTab = id;
-		Object.keys(this.tabItems).forEach(function(k) {
+		Object.keys(this.tabButtons).forEach(function(k) {
 			var on = k === id;
-			self.tabItems[k].className = on ? 'cbi-tab' : 'cbi-tab-disabled';
-			self.tabLinks[k].setAttribute('aria-selected', on ? 'true' : 'false');
+			self.tabButtons[k].classList.toggle('is-active', on);
+			self.tabButtons[k].setAttribute('aria-selected', on ? 'true' : 'false');
 			if (on) self.tabPanes[k].removeAttribute('hidden');
 			else self.tabPanes[k].setAttribute('hidden', '');
 		});
@@ -423,7 +494,7 @@ return view.extend({
 		this.kpiHealth = UI.kpi('运行状态', '—', '—');
 
 		this.outletGrid = E('div', { 'class': 'cp-outlet-grid' });
-		this.outletEmpty = E('div', { 'class': 'cbi-section cp-section', hidden: '' }, [
+		this.outletEmpty = E('div', { 'class': 'cp-card', hidden: '' }, [
 			E('div', { 'class': 'cp-empty' }, '尚未启用任何出口，请前往「出口与账号」配置后保存并应用。')
 		]);
 
@@ -465,11 +536,11 @@ return view.extend({
 			if (open) ref.detailBox.removeAttribute('hidden');
 			else ref.detailBox.setAttribute('hidden', '');
 			ref.detailBtn.textContent = open ? '收起' : '详情';
-		}, 'cbi-button-neutral cp-btn-sm');
+		}, 'is-sm is-ghost');
 
-		var reloginBtn = UI.btn('重登', function() { return self.doRelogin(id); }, 'cbi-button-action cp-btn-sm', { disabled: self.readonly ? '' : null });
+		var reloginBtn = UI.btn('重登', function() { return self.doRelogin(id); }, 'is-sm', { disabled: self.readonly ? '' : null });
 
-		ref.el = E('article', { 'class': 'cbi-section cp-outlet-card' }, [
+		ref.el = E('article', { 'class': 'cp-outlet-card' }, [
 			E('div', { 'class': 'cp-outlet-head' }, [ref.titleWrap, ref.statePill]),
 			ref.wifi,
 			E('div', { 'class': 'cp-meter-row' }, [
@@ -523,19 +594,31 @@ return view.extend({
 			self.markDirty();
 		});
 		this.parentRow = UI.field('有线上游接口', this.cParent, '在物理 WAN 口上最多创建 10 路 MACVLAN 出口。');
-		this.wirelessNote = E('div', { 'class': 'cbi-value-description', 'aria-live': 'polite' });
+		this.wirelessNote = E('div', { 'class': 'cp-muted', 'aria-live': 'polite' });
 		var modeCard = UI.card('接入模式', [
-			UI.field('上游类型', [this.modeCtrl, this.wirelessNote]),
-			this.parentRow
+			E('div', { 'class': 'cp-form' }, [
+				UI.field('上游类型', [this.modeCtrl, this.wirelessNote]),
+				this.parentRow
+			])
 		]);
-		this.addOutletBtn = UI.btn('新增出口', function() { self.openOutletModal(null); }, 'cbi-button-positive cp-btn-sm');
+		this.addOutletBtn = UI.btn('新增出口', function() { self.openOutletModal(null); }, 'is-primary is-sm');
 		var outletsCard = UI.card('认证出口', [
-			UI.table(['启用', '出口', '关联账号', '类别', '权重', '操作'], this.outletsTbody)
+			E('div', { 'class': 'cp-table-wrap' }, [
+				E('table', { 'class': 'cp-table' }, [
+					E('thead', {}, E('tr', {}, ['启用', '出口', '关联账号', '类别', '权重', '操作'].map(function(h) { return E('th', {}, h); }))),
+					this.outletsTbody
+				])
+			])
 		], this.addOutletBtn, true);
 
 		var accountsCard = UI.card('校园网账号', [
-			UI.table(['别名', '账号', '运营商', '密码', '关联出口', '操作'], this.accountsTbody)
-		], UI.btn('新增账号', function() { self.openAccountModal(null); }, 'cbi-button-positive cp-btn-sm', { disabled: this.readonly ? '' : null }), true);
+			E('div', { 'class': 'cp-table-wrap' }, [
+				E('table', { 'class': 'cp-table' }, [
+					E('thead', {}, E('tr', {}, ['别名', '账号', '运营商', '密码', '关联出口', '操作'].map(function(h) { return E('th', {}, h); }))),
+					this.accountsTbody
+				])
+			])
+		], UI.btn('新增账号', function() { self.openAccountModal(null); }, 'is-sm', { disabled: this.readonly ? '' : null }), true);
 
 		return E('div', { 'class': 'cp-pane' }, [modeCard, outletsCard, accountsCard]);
 	},
@@ -554,7 +637,7 @@ return view.extend({
 		this.addOutletBtn.disabled = this.readonly || this.cfg.outlets.length >= limit;
 		this.addOutletBtn.title = this.cfg.outlets.length >= limit ? Copy.error('outlet_limit') : '';
 		if (!this.cfg.outlets.length) {
-			this.outletsTbody.replaceChildren(E('tr', { 'class': 'tr placeholder' }, E('td', { colspan: 6, 'class': 'td cp-empty' }, '暂无认证出口，请点击右上角「新增出口」。')));
+			this.outletsTbody.replaceChildren(E('tr', {}, E('td', { colspan: 6, 'class': 'cp-empty' }, '暂无认证出口，请点击右上角「新增出口」。')));
 			return;
 		}
 		var rows = this.cfg.outlets.map(function(o, idx) {
@@ -582,15 +665,15 @@ return view.extend({
 				self.renderOutletsTable();
 			}, null, self.readonly);
 
-			return E('tr', { 'class': 'tr' + (incomplete ? ' is-row-warn' : '') }, [
-				E('td', { 'class': 'td', 'data-title': '启用' }, sw),
-				E('td', { 'class': 'td', 'data-title': '出口' }, device),
-				E('td', { 'class': 'td', 'data-title': '关联账号' }, accCell),
-				E('td', { 'class': 'td', 'data-title': '类别' }, renderCategoryIcon(o.category)),
-				E('td', { 'class': 'td cp-num', 'data-title': '权重' }, String(o.weight || 1)),
-				E('td', { 'class': 'td nowrap', 'data-title': '操作' }, E('div', { 'class': 'cp-row-actions' }, [
-					UI.btn('编辑', function() { self.openOutletModal(idx); }, 'cbi-button-action cp-btn-sm', { disabled: self.readonly ? '' : null }),
-					UI.btn('重登', function() { return self.doRelogin(o.id); }, 'cbi-button-neutral cp-btn-sm', { disabled: self.readonly ? '' : null }),
+			return E('tr', { 'class': incomplete ? 'is-row-warn' : '' }, [
+				E('td', {}, sw),
+				E('td', {}, device),
+				E('td', {}, accCell),
+				E('td', {}, renderCategoryIcon(o.category)),
+				E('td', { 'class': 'cp-num' }, String(o.weight || 1)),
+				E('td', {}, E('div', { 'class': 'cp-row-actions' }, [
+					UI.btn('编辑', function() { self.openOutletModal(idx); }, 'is-sm', { disabled: self.readonly ? '' : null }),
+					UI.btn('重登', function() { return self.doRelogin(o.id); }, 'is-sm is-ghost', { disabled: self.readonly ? '' : null }),
 					UI.btn('删除', function() {
 						var removed = self.cfg.outlets.splice(idx, 1)[0];
 						if (removed && removed.id) {
@@ -600,7 +683,7 @@ return view.extend({
 						}
 						self.markDirty();
 						self.refreshConfigViews();
-					}, 'cbi-button-remove cp-btn-sm', { disabled: self.readonly ? '' : null })
+					}, 'is-sm is-danger', { disabled: self.readonly ? '' : null })
 				]))
 			]);
 		});
@@ -610,7 +693,7 @@ return view.extend({
 	renderAccountsTable: function() {
 		var self = this;
 		if (!this.cfg.accounts.length) {
-			this.accountsTbody.replaceChildren(E('tr', { 'class': 'tr placeholder' }, E('td', { colspan: 6, 'class': 'td cp-empty' }, '暂无校园网账号，请先新增账号再分配给出口。')));
+			this.accountsTbody.replaceChildren(E('tr', {}, E('td', { colspan: 6, 'class': 'cp-empty' }, '暂无校园网账号，请先新增账号再分配给出口。')));
 			return;
 		}
 		var rows = this.cfg.accounts.map(function(a, idx) {
@@ -624,19 +707,19 @@ return view.extend({
 				self.cfg.accounts.splice(idx, 1);
 				self.markDirty();
 				self.refreshConfigViews();
-			}, 'cbi-button-remove cp-btn-sm', {
+			}, 'is-sm is-danger', {
 				disabled: (inUse || self.readonly) ? '' : null,
 				title: inUse ? ('正被 ' + refs.join(', ') + ' 使用，解除关联后可删除') : ''
 			});
 
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td', 'data-title': '别名' }, E('strong', {}, a.label || '—')),
-				E('td', { 'class': 'td cp-mono', 'data-title': '账号' }, a.username || '—'),
-				E('td', { 'class': 'td', 'data-title': '运营商' }, renderOperatorIcon(a.operator)),
-				E('td', { 'class': 'td', 'data-title': '密码' }, (a.password_set || a.password) ? UI.tag('已保存', 'ok') : UI.tag('未设置', 'warn')),
-				E('td', { 'class': 'td cp-mono cp-muted', 'data-title': '关联出口' }, inUse ? refs.join(', ') : '—'),
-				E('td', { 'class': 'td nowrap', 'data-title': '操作' }, E('div', { 'class': 'cp-row-actions' }, [
-					UI.btn('编辑', function() { self.openAccountModal(idx); }, 'cbi-button-action cp-btn-sm', { disabled: self.readonly ? '' : null }),
+			return E('tr', {}, [
+				E('td', {}, E('strong', {}, a.label || '—')),
+				E('td', { 'class': 'cp-mono' }, a.username || '—'),
+				E('td', {}, renderOperatorIcon(a.operator)),
+				E('td', {}, (a.password_set || a.password) ? UI.tag('已保存', 'ok') : UI.tag('未设置', 'warn')),
+				E('td', { 'class': 'cp-mono cp-muted' }, inUse ? refs.join(', ') : '—'),
+				E('td', {}, E('div', { 'class': 'cp-row-actions' }, [
+					UI.btn('编辑', function() { self.openAccountModal(idx); }, 'is-sm', { disabled: self.readonly ? '' : null }),
 					delBtn
 				]))
 			]);
@@ -672,7 +755,7 @@ return view.extend({
 		});
 		var errNode = E('div', { 'class': 'cp-field-error' });
 
-		var genBtn = UI.btn('随机生成', function() { cMac.value = UI.genLocalMac(); }, 'cbi-button-action cp-btn-sm');
+		var genBtn = UI.btn('随机生成', function() { cMac.value = UI.genLocalMac(); }, 'is-sm');
 
 		var editor;
 		var available = availableRadios(this.cap);
@@ -686,8 +769,8 @@ return view.extend({
 		}
 
 		ui.showModal(isNew ? '新增认证出口' : ('编辑出口 · ' + self.configOutletLabel(orig, idx)), [
-			E('div', { 'class': 'cp-app cp-modal-body' }, [
-				E('div', { 'class': 'cbi-section-node' }, [
+			E('div', { 'class': 'cp-app' }, [
+				E('div', { 'class': 'cp-form' }, [
 					UI.field('启用出口', cToggle),
 					editor ? editor.el : '',
 					UI.field('关联账号', cAcc),
@@ -701,8 +784,8 @@ return view.extend({
 					errNode
 				])
 			]),
-			E('div', { 'class': 'right cp-modal-actions' }, [
-				UI.btn('取消', ui.hideModal, 'cbi-button-neutral'),
+			E('div', { 'class': 'right', style: 'margin-top:16px;display:flex;justify-content:flex-end;gap:8px' }, [
+				UI.btn('取消', ui.hideModal),
 				UI.btn('确定', function() {
 					var w = Number(cWeight.value);
 					var mac = cMac.value.trim().toLowerCase();
@@ -735,7 +818,7 @@ return view.extend({
 					self.markDirty();
 					self.refreshConfigViews();
 					ui.hideModal();
-				}, 'cbi-button-positive')
+				}, 'is-primary')
 			])
 		]);
 	},
@@ -757,8 +840,8 @@ return view.extend({
 		var errNode = E('div', { 'class': 'cp-field-error' });
 
 		ui.showModal(isNew ? '新增校园网账号' : '编辑账号', [
-			E('div', { 'class': 'cp-app cp-modal-body' }, [
-				E('div', { 'class': 'cbi-section-node' }, [
+			E('div', { 'class': 'cp-app' }, [
+				E('div', { 'class': 'cp-form' }, [
 					UI.field('别名', cLabel),
 					UI.field('账号', cUser),
 					UI.field('运营商', cOp),
@@ -766,8 +849,8 @@ return view.extend({
 					errNode
 				])
 			]),
-			E('div', { 'class': 'right cp-modal-actions' }, [
-				UI.btn('取消', ui.hideModal, 'cbi-button-neutral'),
+			E('div', { 'class': 'right', style: 'margin-top:16px;display:flex;justify-content:flex-end;gap:8px' }, [
+				UI.btn('取消', ui.hideModal),
 				UI.btn('确定', function() {
 					var user = cUser.value.trim();
 					var op = cOp.value;
@@ -786,7 +869,7 @@ return view.extend({
 					self.markDirty();
 					self.refreshConfigViews();
 					ui.hideModal();
-				}, 'cbi-button-positive')
+				}, 'is-primary')
 			])
 		]);
 	},
@@ -804,17 +887,24 @@ return view.extend({
 		}, this.readonly);
 
 		var strategyCard = UI.card('分流策略', [
-			UI.field('TCP 分流模式', this.tcpModeCtrl, '连接轮询可聚合多线程下载吞吐；会话保持可使同终端访问同目标固定出口。'),
-			UI.field('UDP 分配策略', E('div', { 'class': 'cp-field-inline' }, [
-				UI.tag('端点一致哈希 · 256 桶', 'accent'),
-				E('span', { 'class': 'cp-muted' }, '同源地址与源端口固定出口，保障 P2P 打洞与游戏稳定。')
-			]))
+			E('div', { 'class': 'cp-form' }, [
+				UI.field('TCP 分流模式', this.tcpModeCtrl, '连接轮询可聚合多线程下载吞吐；会话保持可使同终端访问同目标固定出口。'),
+				UI.field('UDP 分配策略', E('div', { 'class': 'cp-field-inline' }, [
+					UI.tag('端点一致哈希 · 256 桶', 'accent'),
+					E('span', { 'class': 'cp-muted' }, '同源地址与源端口固定出口，保障 P2P 打洞与游戏稳定。')
+				]))
+			])
 		]);
 
 		this.pinsTbody = E('tbody');
 		var pinsCard = UI.card('内穿与固定出口', [
-			UI.table(['启用', '服务', '配置方式', '绑定出口与状态', '操作'], this.pinsTbody)
-		], UI.btn('新增规则', function() { self.openPinModal(null); }, 'cbi-button-positive cp-btn-sm', { disabled: this.readonly ? '' : null }), true);
+			E('div', { 'class': 'cp-table-wrap' }, [
+				E('table', { 'class': 'cp-table' }, [
+					E('thead', {}, E('tr', {}, ['启用', '服务', '配置方式', '绑定出口与状态', '操作'].map(function(h) { return E('th', {}, h); }))),
+					this.pinsTbody
+				])
+			])
+		], UI.btn('新增规则', function() { self.openPinModal(null); }, 'is-primary is-sm', { disabled: this.readonly ? '' : null }), true);
 
 		this.vpnChips = E('div', { 'class': 'cp-chips' });
 		this.vpnInput = UI.textInput('', { placeholder: '输入 IPv4 CIDR，例如 192.168.50.0/24', 'class': 'cp-mono', disabled: this.readonly ? '' : null });
@@ -831,20 +921,15 @@ return view.extend({
 			self.vpnInput.value = '';
 			self.vpnErr.textContent = '';
 		};
-		this.vpnInput.addEventListener('keydown', function(ev) {
-			if (ev.key === 'Enter') { ev.preventDefault(); addCidr(); }
-		});
 
 		var vpnCard = UI.card('VPN 专有网段（防泄漏）', [
-			E('div', { 'class': 'cbi-section-descr' }, '列表内的远端私网段严禁经校园网出口转发，防止虚拟隧道断开时私网流量外泄。'),
-			UI.field('禁止直出网段', [
-				this.vpnChips,
-				E('div', { 'class': 'cp-field-inline' }, [
-					this.vpnInput,
-					UI.btn('添加', addCidr, 'cbi-button-action cp-btn-sm', { disabled: this.readonly ? '' : null })
-				]),
-				this.vpnErr
-			])
+			E('p', { 'class': 'cp-muted', style: 'margin:0 0 12px' }, '列表内的远端私网段严禁经校园网出口转发，防止虚拟隧道断开时私网流量外泄。'),
+			this.vpnChips,
+			E('div', { 'class': 'cp-field-inline', style: 'max-width:440px' }, [
+				this.vpnInput,
+				UI.btn('添加', addCidr, 'is-sm', { disabled: this.readonly ? '' : null })
+			]),
+			this.vpnErr
 		]);
 
 		return E('div', { 'class': 'cp-pane' }, [strategyCard, pinsCard, vpnCard]);
@@ -938,7 +1023,7 @@ return view.extend({
 		UI.array(this.lastStatus && this.lastStatus.pins).forEach(function(p) { rtMap[p.id] = p; });
 
 		if (!this.cfg.pins.length) {
-			this.pinsTbody.replaceChildren(E('tr', { 'class': 'tr placeholder' }, E('td', { colspan: 5, 'class': 'td cp-empty' }, '暂无固定出口规则，点击右上角「新增规则」选择 Tailscale、皎月连等服务即可自动配置。')));
+			this.pinsTbody.replaceChildren(E('tr', {}, E('td', { colspan: 5, 'class': 'cp-empty' }, '暂无固定出口规则，点击右上角「新增规则」选择 Tailscale、皎月连等服务即可自动配置。')));
 			return;
 		}
 
@@ -981,18 +1066,18 @@ return view.extend({
 				? spec.shortDesc
 				: ((p.scope === 'lan' ? '局域网 · ' : '本机 · ') + Copy.matchTypeLabel(p.scope, p.match_type) + ' ' + (p.match_value || '—'));
 
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td', 'data-title': '启用' }, sw),
-				E('td', { 'class': 'td', 'data-title': '服务' }, [E('strong', {}, p.name || p.id)]),
-				E('td', { 'class': 'td cp-mono cp-muted', 'data-title': '配置方式' }, matchSummary),
-				E('td', { 'class': 'td', 'data-title': '绑定出口与状态' }, E('div', { 'class': 'cp-inline-outlet' }, activeBadge ? [outletSel, activeBadge] : [outletSel])),
-				E('td', { 'class': 'td nowrap', 'data-title': '操作' }, E('div', { 'class': 'cp-row-actions' }, [
-					UI.btn('编辑', function() { self.openPinModal(idx); }, 'cbi-button-action cp-btn-sm', { disabled: self.readonly ? '' : null }),
+			return E('tr', {}, [
+				E('td', {}, sw),
+				E('td', {}, [E('strong', {}, p.name || p.id)]),
+				E('td', { 'class': 'cp-mono cp-muted' }, matchSummary),
+				E('td', {}, E('div', { 'class': 'cp-inline-outlet' }, activeBadge ? [outletSel, activeBadge] : [outletSel])),
+				E('td', {}, E('div', { 'class': 'cp-row-actions' }, [
+					UI.btn('编辑', function() { self.openPinModal(idx); }, 'is-sm', { disabled: self.readonly ? '' : null }),
 					UI.btn('删除', function() {
 						self.cfg.pins.splice(idx, 1);
 						self.markDirty();
 						self.renderPinsTable();
-					}, 'cbi-button-remove cp-btn-sm', { disabled: self.readonly ? '' : null })
+					}, 'is-sm is-danger', { disabled: self.readonly ? '' : null })
 				]))
 			]);
 		});
@@ -1058,7 +1143,7 @@ return view.extend({
 			['custom', '自定义规则']
 		];
 		var cService = UI.select(defaultSvcKey, serviceChoices);
-		var autoNote = E('div', { 'class': 'cbi-value-description' });
+		var autoNote = E('div', { 'class': 'cp-muted' });
 
 		var cName = UI.textInput(orig.name, { placeholder: '服务或终端名称' });
 		var nameRow = UI.field('规则名称', cName);
@@ -1082,7 +1167,7 @@ return view.extend({
 			cMatchType.replaceChildren.apply(cMatchType, list.map(function(c) {
 				return E('option', { value: c[0], selected: c[0] === cur ? '' : null }, c[1]);
 			}));
-			inPortRow.hidden = cScope.value !== 'output';
+			inPortRow.style.display = cScope.value === 'output' ? '' : 'none';
 		}
 		cScope.addEventListener('change', function() { syncScope(null); });
 
@@ -1090,18 +1175,20 @@ return view.extend({
 		var advFold = E('details', { 'class': 'cp-fold' }, [
 			advSummary,
 			E('div', { 'class': 'cp-fold-body' }, [
-				UI.field('作用域', cScope),
-				UI.field('匹配类型', cMatchType),
-				UI.field('匹配值', cMatchVal),
-				UI.field('优先级', cPrio, '1–1000 整数，越小越优先；同作用域下不可重复。'),
-				inPortRow
+				E('div', { 'class': 'cp-form' }, [
+					UI.field('作用域', cScope),
+					UI.field('匹配类型', cMatchType),
+					UI.field('匹配值', cMatchVal),
+					UI.field('优先级', cPrio, '1–1000 整数，越小越优先；同作用域下不可重复。'),
+					inPortRow
+				])
 			])
 		]);
 
 		function applyService(key, isInit) {
 			var sp = specs[key];
 			if (sp) {
-				nameRow.hidden = true;
+				nameRow.style.display = 'none';
 				cName.value = sp.name;
 				cScope.value = sp.scope;
 				syncScope(sp.match_type);
@@ -1114,7 +1201,7 @@ return view.extend({
 				advSummary.textContent = '高级匹配参数（已自动配置）';
 				advFold.removeAttribute('open');
 			} else {
-				nameRow.hidden = false;
+				nameRow.style.display = '';
 				syncScope(isInit ? orig.match_type : null);
 				autoNote.textContent = '手动指定本机进程/标记或局域网设备与网段。';
 				advSummary.textContent = '高级匹配参数';
@@ -1126,8 +1213,8 @@ return view.extend({
 		applyService(defaultSvcKey, true);
 
 		ui.showModal(isNew ? '新增固定出口规则' : '编辑固定出口规则', [
-			E('div', { 'class': 'cp-app cp-modal-body' }, [
-				E('div', { 'class': 'cbi-section-node' }, [
+			E('div', { 'class': 'cp-app' }, [
+				E('div', { 'class': 'cp-form' }, [
 					UI.field('启用规则', UI.toggle(fEnabled, function(v) { fEnabled = v; })),
 					UI.field('选择服务', [cService, autoNote]),
 					nameRow,
@@ -1137,8 +1224,8 @@ return view.extend({
 					errNode
 				])
 			]),
-			E('div', { 'class': 'right cp-modal-actions' }, [
-				UI.btn('取消', ui.hideModal, 'cbi-button-neutral'),
+			E('div', { 'class': 'right', style: 'margin-top:16px;display:flex;justify-content:flex-end;gap:8px' }, [
+				UI.btn('取消', ui.hideModal),
 				UI.btn('确定', function() {
 					var svcKey = cService.value;
 					var sp = specs[svcKey];
@@ -1190,7 +1277,7 @@ return view.extend({
 					self.markDirty();
 					self.renderPinsTable();
 					ui.hideModal();
-				}, 'cbi-button-positive')
+				}, 'is-primary')
 			])
 		]);
 	},
@@ -1221,8 +1308,10 @@ return view.extend({
 		}, '出口摘除时刷新 HNAT 硬件流表', this.readonly);
 		var hardwareCard = UI.card('硬件加速与队列', [
 			this.capStrip,
-			UI.field('故障切换', this.flushToggle, '仅在 HNAT 启用时生效，避免已有连接继续走故障出口。'),
-			UI.field('HNAT 状态接口', this.hnatPath)
+			E('div', { 'class': 'cp-form' }, [
+				UI.field('故障切换', this.flushToggle, '仅在 HNAT 启用时生效，避免已有连接继续走故障出口。'),
+				UI.field('HNAT 状态接口', this.hnatPath)
+			])
 		]);
 
 		this.advInputs = {};
@@ -1243,25 +1332,29 @@ return view.extend({
 		}, '持续全网故障达到阈值后允许自动重启一次（默认关闭）', this.readonly);
 
 		var accessCard = UI.card('故障检测', [
-			UI.fold('高级参数 · 探测与门户', [
-				bindAdv('ping_host', '主探测目标', { 'class': 'cp-mono' }, '公网 IPv4 地址。'),
-				bindAdv('ping_fallback', '备用探测目标', { 'class': 'cp-mono' }, '留空禁用。'),
-				bindAdv('ping_extra', '第三探测目标', { 'class': 'cp-mono' }, '留空禁用。'),
-				bindAdv('tcp_probe_host', '非 DNS 对照目标', { 'class': 'cp-mono', placeholder: '可选 IPv4 (TCP 443)' }, '避免公共 DNS 统一受限时误判。'),
-				bindAdv('interval', '稳态探测间隔 (秒)', { type: 'number', min: 2, max: 3600 }),
-				bindAdv('ping_timeout', '探测超时 (秒)', { type: 'number', min: 1, max: 10 }),
-				bindAdv('status_timeout', '门户状态超时 (秒)', { type: 'number', min: 1, max: 30 }),
-				bindAdv('auth_timeout', '认证请求超时 (秒)', { type: 'number', min: 1, max: 60 }),
-				bindAdv('retry_initial', '初始重试退避 (秒)', { type: 'number', min: 5, max: 3600 }),
-				bindAdv('retry_max', '最大重试退避 (秒)', { type: 'number', min: 5, max: 3600 }),
-				bindAdv('portal_status_url', '门户状态地址', { 'class': 'cp-mono' }),
-				bindAdv('portal', '门户认证入口', { 'class': 'cp-mono' }),
-				UI.field('共享故障重启', this.rebootToggle)
-			], false)
+			E('div', { 'class': 'cp-form' }, [
+				UI.fold('高级参数 · 探测与门户', [
+					E('div', { 'class': 'cp-form' }, [
+						bindAdv('ping_host', '主探测目标', { 'class': 'cp-mono' }, '公网 IPv4 地址。'),
+						bindAdv('ping_fallback', '备用探测目标', { 'class': 'cp-mono' }, '留空禁用。'),
+						bindAdv('ping_extra', '第三探测目标', { 'class': 'cp-mono' }, '留空禁用。'),
+						bindAdv('tcp_probe_host', '非 DNS 对照目标', { 'class': 'cp-mono', placeholder: '可选 IPv4 (TCP 443)' }, '避免公共 DNS 统一受限时误判。'),
+						bindAdv('interval', '稳态探测间隔 (秒)', { type: 'number', min: 2, max: 3600 }),
+						bindAdv('ping_timeout', '探测超时 (秒)', { type: 'number', min: 1, max: 10 }),
+						bindAdv('status_timeout', '门户状态超时 (秒)', { type: 'number', min: 1, max: 30 }),
+						bindAdv('auth_timeout', '认证请求超时 (秒)', { type: 'number', min: 1, max: 60 }),
+						bindAdv('retry_initial', '初始重试退避 (秒)', { type: 'number', min: 5, max: 3600 }),
+						bindAdv('retry_max', '最大重试退避 (秒)', { type: 'number', min: 5, max: 3600 }),
+						bindAdv('portal_status_url', '门户状态地址', { 'class': 'cp-mono' }),
+						bindAdv('portal', '门户认证入口', { 'class': 'cp-mono' }),
+						UI.field('共享故障重启', this.rebootToggle)
+					])
+				], false)
+			])
 		]);
 
 		/* Diagnostics & Event Timeline */
-		this.diagSummary = E('div', { 'class': 'cbi-section-descr' }, '—');
+		this.diagSummary = E('div', { 'class': 'cp-muted', style: 'margin-bottom:12px' }, '—');
 		this.eventListNode = E('div', { 'class': 'cp-event-list' });
 		this.eventFilterCtrl = UI.segmented([
 			{ value: 'all', label: '全部' },
@@ -1275,10 +1368,10 @@ return view.extend({
 
 		var diagCard = UI.card('系统诊断与事件', [
 			this.diagSummary,
-			E('div', { 'class': 'cp-event-toolbar' }, [this.eventFilterCtrl]),
-			E('div', { 'class': 'cp-event-box' }, [this.eventListNode])
+			E('div', { style: 'margin-bottom:12px' }, [this.eventFilterCtrl]),
+			E('div', { style: 'border:1px solid var(--cp-border);border-radius:var(--cp-radius-md);overflow:hidden' }, [this.eventListNode])
 		], [
-			UI.btn('导出脱敏诊断', function() { return self.exportDiagnostics(); }, 'cbi-button-action cp-btn-sm')
+			UI.btn('导出脱敏诊断', function() { return self.exportDiagnostics(); }, 'is-sm')
 		]);
 
 		return E('div', { 'class': 'cp-pane' }, [hardwareCard, accessCard, diagCard]);
@@ -1386,7 +1479,7 @@ return view.extend({
 				var dlPct = Math.min(100, Math.round(rx / dlCap * 100));
 				var ulPct = Math.min(100, Math.round(tx / ulCap * 100));
 
-				card.el.className = 'cbi-section cp-outlet-card' + (stInfo.tone === 'warn' ? ' is-warn' : stInfo.tone === 'err' ? ' is-err' : '');
+				card.el.className = 'cp-outlet-card' + (stInfo.tone === 'warn' ? ' is-warn' : stInfo.tone === 'err' ? ' is-err' : '');
 				card.titleWrap.replaceChildren(
 					E('span', { 'class': 'cp-mono' }, dev),
 					E('span', {}, accName),
@@ -1555,7 +1648,7 @@ return view.extend({
 				changes.length ? E('pre', { 'class': 'cp-pre' }, [document.createTextNode(JSON.stringify(changes, function(k, v) {
 					return k === 'key' || k === 'password' ? '[redacted]' : v;
 				}, 2))]) : '',
-				E('div', { 'class': 'right cp-modal-actions' }, [UI.btn('关闭', ui.hideModal, 'cbi-button-neutral')])
+				E('div', { 'class': 'right', style: 'margin-top:14px' }, [UI.btn('关闭', ui.hideModal)])
 			]);
 		}).catch(notifyError);
 	},
@@ -1650,11 +1743,9 @@ return view.extend({
 		if (mainDirty && hqosDirty) {
 			var prep = this.hqos.validate(function() { self.switchTab('hqos'); });
 			if (!prep.ok) return Promise.resolve();
-			// 先将流控页修改的出口容量合并到主配置，再暂存主配置、独立应用 hqos_tier，最后统一应用 LuCI 变更。
 			this.mergeOutletCapacities(prep.capacities);
 			return this.stageMainConfig(true).then(function() {
 				return self.hqos.apply({ payload: prep.payload, skipCapacities: true }).catch(function(err) {
-					// 主配置已暂存但流控应用失败：恢复主配置脏标记，确保重试时仍会执行 ui.changes.apply。
 					self.dirty = true;
 					self.updateDirtyBadge();
 					throw err;
@@ -1706,14 +1797,11 @@ return view.extend({
 		return this.stageMainConfig(false);
 	},
 
-	// 统一底部「重置」：同时还原主配置草稿与流控草稿。
 	handleReset: function() {
 		var self = this;
 		if (!this.cfg) return;
 		var tasks = [api.config().then(check)];
-		if (this.hqos && typeof this.hqos.reset === 'function') {
-			tasks.push(this.hqos.reset());
-		}
+		if (this.hqos && typeof this.hqos.reset === 'function') tasks.push(this.hqos.reset());
 		return Promise.all(tasks).then(function(results) {
 			var res = results[0];
 			self.cfg = normalizeConfig(res.config);
